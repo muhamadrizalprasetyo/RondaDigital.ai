@@ -1,0 +1,23 @@
+version: "3.9"
+
+# ============================================================
+# RondaDigital.ai — Docker Compose
+# Note: MongoDB is running natively. Only Mosquitto is containerized.
+# ============================================================
+
+services:
+  mosquitto:
+    image: eclipse-mosquitto:2.0
+    container_name: rondadigital-mosquitto
+    restart: unless-stopped
+    ports:
+      - "1883:1883"   # MQTT
+      - "9001:9001"   # WebSocket
+    volumes:
+      - ./mosquitto/mosquitto.conf:/mosquitto/config/mosquitto.conf:ro
+      - mosquitto_data:/mosquitto/data
+      - mosquitto_log:/mosquitto/log
+
+volumes:
+  mosquitto_data:
+  mosquitto_log:

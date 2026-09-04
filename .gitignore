@@ -1,0 +1,55 @@
+# ============================================================
+# RondaDigital.ai — Root .gitignore
+# ============================================================
+
+# --- Secrets & Environment ---
+.env
+.env.local
+.env.production
+firmware/src/secrets.h
+
+# --- Python ---
+__pycache__/
+*.py[cod]
+*.pyo
+*.pyd
+.Python
+*.egg-info/
+dist/
+build/
+.venv/
+venv/
+env/
+*.egg
+pip-wheel-metadata/
+.pytest_cache/
+.mypy_cache/
+
+# --- Node / Next.js ---
+node_modules/
+.next/
+out/
+.turbo/
+*.tsbuildinfo
+npm-debug.log*
+yarn-debug.log*
+yarn-error.log*
+
+# --- PlatformIO / Arduino ---
+firmware/.pio/
+firmware/.vscode/
+*.bin
+*.elf
+*.map
+
+# --- MongoDB ---
+data/db/
+
+# --- OS ---
+.DS_Store
+Thumbs.db
+desktop.ini
+
+# --- Mosquitto persistence ---
+mosquitto/data/
+mosquitto/log/
