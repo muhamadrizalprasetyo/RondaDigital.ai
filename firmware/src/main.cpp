@@ -1,6 +1,6 @@
 // ============================================================
 // main.cpp — RondaDigital.ai Edge Firmware v1.0
-// MCU: ESP32-S3 | Sensors: DHT11, MQ-4 | Display: TM1637
+// MCU: ESP32 Wemos (LOLIN D32) | Sensors: DHT11, MQ-2 | Display: TM1637
 // ============================================================
 #include <Arduino.h>
 #include <WiFi.h>
@@ -39,7 +39,7 @@ float     tempCriticalC    = TEMP_CRITICAL_C;
 
 // Timers
 unsigned long lastDhtRead       = 0;
-unsigned long lastMq4Read       = 0;
+unsigned long lastMq2Read       = 0;
 unsigned long lastDisplaySwitch = 0;
 unsigned long lastPublish       = 0;
 bool          showingTemp       = true;
@@ -50,7 +50,7 @@ void     connectWiFi();
 void     connectMqtt();
 void     mqttCallback(char* topic, byte* payload, unsigned int length);
 void     readDHT11();
-void     readMQ4();
+void     readMQ2();
 void     updateDisplay();
 String   computeStatus(float temp, float humidity, int gas);
 bool     shouldPublish(String newStatus);
@@ -58,7 +58,7 @@ void     publishTelemetry(String reason);
 void     publishAlert();
 void     bufferToFile(String payload);
 void     flushBuffer();
-int      convertToMq4Ppm(int rawAdc);
+int      convertToMq2Ppm(int rawAdc);
 
 // ============================================================
 // SETUP
@@ -83,6 +83,9 @@ void setup() {
     } else {
         Serial.println("[FS] LittleFS mounted OK");
     }
+
+    // Set ADC attenuation for MQ-2 (0-3.3V range)
+    analogSetAttenuation(ADC_11db);
 
     // WiFi & MQTT
     connectWiFi();
@@ -133,9 +136,9 @@ void loop() {
         lastDhtRead = now;
         readDHT11();
     }
-    if (now - lastMq4Read >= MQ4_POLL_MS) {
-        lastMq4Read = now;
-        readMQ4();
+    if (now - lastMq2Read >= MQ2_POLL_MS) {
+        lastMq2Read = now;
+        readMQ2();
     }
 
     // ── Display multiplexing ──────────────────────────────
@@ -259,23 +262,30 @@ void readDHT11() {
 }
 
 // ============================================================
-// MQ-4 Read & PPM Conversion
+// MQ-2 Read & PPM Conversion
 // ============================================================
-void readMQ4() {
-    int raw = analogRead(PIN_MQ4_ANALOG);
-    currentGasPpm = convertToMq4Ppm(raw);
+void readMQ2() {
+    int raw = analogRead(PIN_MQ2_ANALOG);
+    currentGasPpm = convertToMq2Ppm(raw);
 }
 
-int convertToMq4Ppm(int rawAdc) {
+int convertToMq2Ppm(int rawAdc) {
     if (rawAdc <= 0) return 0;
     // Rs = ((VCC / Vout) - 1) * RL
-    float vout = ((float)rawAdc / MQ4_ADC_RESOLUTION) * MQ4_VCC;
-    if (vout <= 0) return 0;
-    float rs = ((MQ4_VCC / vout) - 1.0f) * MQ4_RL_VALUE;
-    float ratio = rs / MQ4_R0_DEFAULT;
-    // MQ-4 characteristic curve: PPM = 1000 * (ratio / 4.4) ^ (-3.38)
-    // Derived from MQ-4 datasheet sensitivity characteristic
-    float ppm = 1000.0f * powf(ratio / 4.4f, -3.38f);
+    float vout = ((float)rawAdc / MQ2_ADC_RESOLUTION) * MQ2_VCC;
+    if (vout <= 0.001f) return 0;
+    if (vout >= (MQ2_VCC - 0.01f)) vout = MQ2_VCC - 0.01f;
+
+    float rs = ((MQ2_VCC / vout) - 1.0f) * MQ2_RL_VALUE;
+    if (rs <= 0.001f) rs = 0.001f;
+
+    float ratio = rs / MQ2_R0_DEFAULT;
+    if (ratio <= 0.001f) ratio = 0.001f;
+
+    // MQ-2 LPG characteristic curve (dari datasheet MQ-2):
+    // PPM = 987.99 * (Rs/R0)^(-2.162)
+    float ppm = 987.99f * powf(ratio, -2.162f);
+    if (isnan(ppm) || isinf(ppm)) return 9999;
     return (int)constrain(ppm, 0, 9999);
 }
 

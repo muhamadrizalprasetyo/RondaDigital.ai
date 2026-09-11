@@ -5,9 +5,9 @@ import { Shield, Bell, Users, Save, Loader2, CheckCircle, Key } from "lucide-rea
 
 export default function SettingsPage() {
   const [telegramChatId, setTelegramChatId] = useState("");
-  const [saving, setSaving]                 = useState(false);
-  const [saved, setSaved]                   = useState(false);
-  const [activeTab, setActiveTab]           = useState<"general" | "notifications" | "users">("general");
+  const [saving, setSaving] = useState(false);
+  const [saved, setSaved] = useState(false);
+  const [activeTab, setActiveTab] = useState<"general" | "notifications" | "users">("general");
 
   const handleSave = async () => {
     setSaving(true);
@@ -18,9 +18,9 @@ export default function SettingsPage() {
   };
 
   const tabs = [
-    { id: "general" as const,       label: "Informasi Sistem", icon: Shield },
+    { id: "general" as const, label: "Informasi Sistem", icon: Shield },
     { id: "notifications" as const, label: "Notifikasi Telegram", icon: Bell },
-    { id: "users" as const,         label: "Manajemen Pengguna (RBAC)", icon: Users },
+    { id: "users" as const, label: "Manajemen Pengguna (RBAC)", icon: Users },
   ];
 
   return (
@@ -40,11 +40,10 @@ export default function SettingsPage() {
         {tabs.map(({ id, label, icon: Icon }) => (
           <button
             key={id}
-            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${
-              activeTab === id
+            className={`flex items-center gap-2 px-4 py-2 rounded-lg text-xs font-bold transition-all ${activeTab === id
                 ? "bg-white text-sky-700 shadow-2xs border border-slate-200"
                 : "text-slate-600 hover:text-slate-900"
-            }`}
+              }`}
             onClick={() => setActiveTab(id)}
           >
             <Icon size={14} /> {label}
@@ -61,12 +60,12 @@ export default function SettingsPage() {
             </h2>
             <div className="divide-y divide-slate-100">
               {[
-                { label: "Nama Platform",     value: "RondaDigital.ai v1.0.0" },
-                { label: "Layanan Backend",   value: "FastAPI + Paho MQTT + Motor Async" },
-                { label: "Basis Data",        value: "MongoDB (Lokal) — Time-Series Collection" },
-                { label: "Broker MQTT",       value: "Eclipse Mosquitto 2.0 (localhost:1883)" },
+                { label: "Nama Platform", value: "RondaDigital.ai v1.0.0" },
+                { label: "Layanan Backend", value: "FastAPI + Paho MQTT + Motor Async" },
+                { label: "Basis Data", value: "MongoDB (Lokal) — Time-Series Collection" },
+                { label: "Broker MQTT", value: "Eclipse Mosquitto 2.0 (localhost:1883)" },
                 { label: "Engine AI Keselamatan", value: "Gemini 2.0 Flash" },
-                { label: "Hardware Node",     value: "ESP32-S3 (PlatformIO + ArduinoJson)" },
+                { label: "Hardware Node", value: "ESP32-S3 (PlatformIO + ArduinoJson)" },
               ].map(({ label, value }) => (
                 <div key={label} className="flex justify-between items-center py-3">
                   <span className="text-sm font-semibold text-slate-600">{label}</span>
@@ -115,7 +114,7 @@ export default function SettingsPage() {
 
             <button className="btn-primary-blue" onClick={handleSave} disabled={saving}>
               {saving ? <Loader2 size={15} className="animate-spin" /> :
-               saved  ? <CheckCircle size={15} /> : <Save size={15} />}
+                saved ? <CheckCircle size={15} /> : <Save size={15} />}
               {saved ? "Pengaturan Tersimpan!" : "Simpan Pengaturan Notifikasi"}
             </button>
           </div>
@@ -140,9 +139,9 @@ export default function SettingsPage() {
             </thead>
             <tbody>
               {[
-                { email: "admin@rondadigital.ai", name: "Administrator", role: "Admin",    active: true },
+                { email: "admin@rondadigital.ai", name: "Administrator", role: "Admin", active: true },
                 { email: "operator@rondadigital.ai", name: "Rizal Perdana", role: "Operator Utama", active: true },
-                { email: "viewer@rondadigital.ai",   name: "Pengawas Lapangan", role: "Pengawas", active: false },
+                { email: "viewer@rondadigital.ai", name: "Pengawas Lapangan", role: "Pengawas", active: false },
               ].map((u) => (
                 <tr key={u.email}>
                   <td className="font-mono text-xs font-semibold">{u.email}</td>
@@ -152,7 +151,7 @@ export default function SettingsPage() {
                   </td>
                   <td>
                     <span className={`inline-flex items-center gap-1.5 text-xs font-medium ${u.active ? "text-emerald-600" : "text-slate-400"}`}>
-                      <span className={`w-1.5 h-1.5 rounded-full ${u.active ? "bg-emerald-500" : "bg-slate-400"}`} />
+                      <span className={`w-1.5 h-1.5 rounded-sm ${u.active ? "bg-emerald-500" : "bg-slate-400"}`} />
                       {u.active ? "Aktif" : "Nonaktif"}
                     </span>
                   </td>

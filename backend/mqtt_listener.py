@@ -118,8 +118,23 @@ async def _handle_alert(data: dict):
     device_id = data.get("device_id", "unknown")
     location  = data.get("location", "Zone 1")
 
+    # Always push alert event to SSE queue for real-time UI notification
+    sse_payload = {
+        "type":        "alert",
+        "device_id":   device_id,
+        "status":      status,
+        "gas_ppm":     gas_ppm,
+        "temperature": temp,
+        "humidity":    humidity,
+        "ts":          datetime.now(timezone.utc).isoformat(),
+    }
+    try:
+        sse_queue.put_nowait(sse_payload)
+    except asyncio.QueueFull:
+        pass
+
     if status != "CRITICAL":
-        return  # Only process CRITICAL alerts
+        return  # Only generate AI incident action plan & Telegram for CRITICAL alerts
 
     db = get_db()
 
@@ -205,10 +220,13 @@ def start_mqtt_listener(loop: asyncio.AbstractEventLoop):
     client.on_message    = on_message
 
     def _run():
-        client.connect(MQTT_BROKER, MQTT_PORT, keepalive=60)
-        client.loop_forever()
+        try:
+            client.connect_async(MQTT_BROKER, MQTT_PORT, keepalive=60)
+            client.loop_forever(retry_first_connection=True)
+        except Exception as e:
+            print(f"[MQTT] ⚠️  Listener thread exception: {e}")
 
     thread = threading.Thread(target=_run, daemon=True, name="mqtt-listener")
     thread.start()
-    print(f"[MQTT] Listener thread started → {MQTT_BROKER}:{MQTT_PORT}")
+    print(f"[MQTT] Listener thread started → {MQTT_BROKER}:{MQTT_PORT} (auto-retry active)")
     return client

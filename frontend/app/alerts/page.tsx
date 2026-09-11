@@ -23,16 +23,18 @@ interface Incident {
 
 export default function AlertsPage() {
   const [incidents, setIncidents] = useState<Incident[]>([]);
-  const [loading, setLoading]     = useState(true);
-  const [selected, setSelected]   = useState<Incident | null>(null);
+  const [loading, setLoading] = useState(true);
+  const [selected, setSelected] = useState<Incident | null>(null);
+  const [selectedTelemetry, setSelectedTelemetry] = useState<any[] | null>(null);
+  const [telemetryLoading, setTelemetryLoading] = useState(false);
   const [resolving, setResolving] = useState<string | null>(null);
-  const [filter, setFilter]       = useState<"all" | "unresolved" | "resolved">("all");
+  const [filter, setFilter] = useState<"all" | "unresolved" | "resolved">("all");
 
   const fetchIncidents = async () => {
     setLoading(true);
     try {
       const q = filter === "all" ? "" : filter === "unresolved" ? "?resolved=false" : "?resolved=true";
-      const res  = await fetch(`${API_URL}/api/incidents${q}`);
+      const res = await fetch(`${API_URL}/api/incidents${q}`);
       const data = await res.json();
       setIncidents(data.data || []);
     } finally {
@@ -41,6 +43,30 @@ export default function AlertsPage() {
   };
 
   useEffect(() => { fetchIncidents(); }, [filter]);
+
+  // Fetch telemetry around a selected incident (±10 minutes)
+  useEffect(() => {
+    if (!selected) {
+      setSelectedTelemetry(null);
+      return;
+    }
+
+    (async () => {
+      setTelemetryLoading(true);
+      try {
+        const ts = new Date(selected.timestamp);
+        const from = new Date(ts.getTime() - 10 * 60 * 1000).toISOString();
+        const to = new Date(ts.getTime() + 2 * 60 * 1000).toISOString();
+        const res = await fetch(`${API_URL}/api/telemetry?device_id=${encodeURIComponent(selected.device_id)}&from=${encodeURIComponent(from)}&to=${encodeURIComponent(to)}&limit=200`);
+        const j = await res.json();
+        setSelectedTelemetry(j.data || []);
+      } catch (e) {
+        setSelectedTelemetry([]);
+      } finally {
+        setTelemetryLoading(false);
+      }
+    })();
+  }, [selected]);
 
   const handleResolve = async (id: string) => {
     setResolving(id);
@@ -62,56 +88,55 @@ export default function AlertsPage() {
     });
 
   return (
-    <div className="space-y-6">
+    <div className="space-y-5 bg-slate-100 p-3 md:p-5">
       {/* Header */}
-      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs">
+      <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 bg-white p-5 md:p-6 rounded-xl border border-slate-200 shadow-sm">
         <div>
-          <h1 className="text-2xl font-extrabold text-slate-900 tracking-tight">Riwayat Peringatan &amp; Insiden K3</h1>
-          <p className="text-xs font-semibold text-slate-500 mt-1 flex items-center gap-2">
-            <ShieldAlert size={14} className="text-rose-600" />
-            Catatan insiden bahaya dan Rencana Tindakan Darurat otomatis oleh Gemini AI
+          <h1 className="text-2xl font-semibold text-slate-800 tracking-tight">Riwayat Peringatan dan Insiden K3</h1>
+          <p className="text-sm text-slate-500 mt-1.5 flex items-center gap-2">
+            <ShieldAlert size={14} className="text-slate-500" />
+            Catatan kejadian berbahaya dan langkah penanganan yang disarankan sistem
           </p>
         </div>
 
         {/* Filter Tabs */}
-        <div className="flex gap-1 bg-slate-100 p-1.5 rounded-xl border border-slate-200">
+        <div className="flex gap-1 bg-slate-100 p-1 rounded-lg border border-slate-200">
           {(["all", "unresolved", "resolved"] as const).map((f) => (
             <button
               key={f}
-              className={`px-3.5 py-1.5 rounded-lg text-xs font-bold transition-all ${
-                filter === f
-                  ? "bg-white text-sky-700 shadow-2xs border border-slate-200"
-                  : "text-slate-600 hover:text-slate-900"
-              }`}
+              className={`px-3 py-1.5 rounded-md text-xs font-medium transition-all ${filter === f
+                  ? "bg-white text-slate-800 shadow-sm border border-slate-200"
+                  : "text-slate-600 hover:text-slate-800"
+                }`}
               onClick={() => setFilter(f)}
             >
-              {f === "all" ? "Semua Log" : f === "unresolved" ? "Insiden Aktif" : "Selesai"}
+              {f === "all" ? "Semua" : f === "unresolved" ? "Masih aktif" : "Sudah selesai"}
             </button>
           ))}
         </div>
       </div>
 
       {/* Summary Cards */}
-      <div className="grid grid-cols-1 md:grid-cols-3 gap-5">
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
         {[
-          { label: "Total Insiden Terpindai", value: incidents.length, color: "#0284C7", bg: "#E0F2FE" },
-          { label: "Insiden Aktif (Perlu Tindakan)", value: incidents.filter(i => !i.resolved).length, color: "#DC2626", bg: "#FEF2F2" },
-          { label: "Insiden Terpenuhi / Selesai", value: incidents.filter(i => i.resolved).length, color: "#059669", bg: "#ECFDF5" },
-        ].map(({ label, value, color, bg }) => (
-          <div key={label} className="bg-white p-5 rounded-2xl border border-slate-200 shadow-2xs flex items-center gap-4">
-            <div className="w-12 h-12 rounded-2xl flex items-center justify-center font-extrabold text-xl" style={{ backgroundColor: bg, color }}>
+          { label: "Total kejadian", value: incidents.length, color: "#0F172A", bg: "#E2E8F0", state: incidents.length > 0 ? "Terpantau" : "Belum ada data" },
+          { label: "Masih aktif", value: incidents.filter(i => !i.resolved).length, color: "#991B1B", bg: "#FEE2E2", state: incidents.filter(i => !i.resolved).length > 0 ? "Terpantau" : "Belum ada data" },
+          { label: "Sudah ditutup", value: incidents.filter(i => i.resolved).length, color: "#166534", bg: "#DCFCE7", state: incidents.filter(i => i.resolved).length > 0 ? "Terpantau" : "Belum ada data" },
+        ].map(({ label, value, color, bg, state }) => (
+          <div key={label} className="bg-white/80 border border-slate-200 rounded-xl p-4 flex items-center gap-4 min-h-[92px]">
+            <div className="w-12 h-12 rounded-lg flex items-center justify-center text-2xl font-bold" style={{ backgroundColor: bg, color }}>
               {value}
             </div>
-            <div>
-              <div className="text-xs font-extrabold text-slate-400 uppercase tracking-wider">{label}</div>
-              <div className="text-lg font-extrabold text-slate-900">{value} Insiden</div>
+            <div className="flex flex-col justify-center">
+              <div className="text-base font-bold text-slate-800 leading-tight">{label}</div>
+              <div className="text-base font-bold mt-0.5" style={{ color }}>{state}</div>
             </div>
           </div>
         ))}
       </div>
 
       {/* Incident Data Table */}
-      <div className="bg-white p-6 rounded-2xl border border-slate-200 shadow-2xs overflow-hidden">
+      <div className="bg-white p-4 md:p-5 rounded-xl border border-slate-200 shadow-sm overflow-hidden">
         {loading ? (
           <div className="flex items-center justify-center h-48">
             <Loader2 className="animate-spin text-sky-600" />
@@ -119,20 +144,20 @@ export default function AlertsPage() {
         ) : incidents.length === 0 ? (
           <div className="text-center py-16 text-slate-400">
             <AlertTriangle size={36} className="mx-auto mb-2 opacity-30 text-slate-400" />
-            <p className="font-semibold text-slate-600">Tidak ada riwayat insiden bahaya saat ini.</p>
+            <p className="font-semibold text-slate-600">Belum ada kejadian yang tercatat saat ini.</p>
           </div>
         ) : (
           <div className="overflow-x-auto">
             <table className="custom-table">
               <thead>
                 <tr>
-                  <th>Waktu Insiden</th>
-                  <th>ID Perangkat</th>
-                  <th>Puncak Gas Metana</th>
-                  <th>Suhu Udara</th>
-                  <th>Tingkat Keparahan</th>
-                  <th>Status Penyelesaian</th>
-                  <th>Tindakan Operator</th>
+                  <th>Waktu</th>
+                  <th>ID perangkat</th>
+                  <th>Gas metana</th>
+                  <th>Suhu udara</th>
+                  <th>Level</th>
+                  <th>Status</th>
+                  <th>Aksi</th>
                 </tr>
               </thead>
               <tbody>
@@ -150,9 +175,9 @@ export default function AlertsPage() {
                         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600">
                           <CheckCircle size={13} /> Selesai
                         </span>
-                      ) : (
+                        ) : (
                         <span className="inline-flex items-center gap-1.5 text-xs font-medium text-rose-600">
-                          <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping" /> Perlu Resolusi
+                          <span className="w-1.5 h-1.5 rounded-sm bg-rose-500" /> Perlu ditangani
                         </span>
                       )}
                     </td>
@@ -162,7 +187,7 @@ export default function AlertsPage() {
                           className="btn-secondary-white py-1.5 px-3 text-xs"
                           onClick={() => setSelected(inc)}
                         >
-                          <Eye size={13} /> Rencana Tindakan
+                          <Eye size={13} /> Lihat detail
                         </button>
                         {!inc.resolved && (
                           <button
@@ -171,7 +196,7 @@ export default function AlertsPage() {
                             disabled={resolving === inc._id}
                           >
                             {resolving === inc._id ? <Loader2 size={13} className="animate-spin" /> : <CheckCircle size={13} />}
-                            Selesaikan
+                            Tutup insiden
                           </button>
                         )}
                       </div>
@@ -194,10 +219,10 @@ export default function AlertsPage() {
             <div className="flex items-start justify-between border-b border-slate-100 pb-4">
               <div>
                 <h2 className="text-xl font-extrabold text-slate-900 tracking-tight">
-                  Rencana Tindakan Darurat K3
+                  Langkah Penanganan Darurat
                 </h2>
                 <p className="text-xs font-semibold text-slate-500 mt-1">
-                  Perangkat: {selected.device_id} · {formatDate(selected.timestamp)} WIB
+                  {selected.device_id} · {formatDate(selected.timestamp)} WIB
                 </p>
               </div>
               <button
@@ -210,25 +235,25 @@ export default function AlertsPage() {
 
             {/* Metrics Highlights */}
             <div className="grid grid-cols-3 gap-3">
-              <div className="p-3 bg-red-50 rounded-xl border border-red-100 text-center">
-                <div className="text-xs font-bold text-red-600 uppercase">Puncak Metana</div>
-                <div className="text-lg font-mono font-extrabold text-red-700">{selected.peak_gas_ppm} PPM</div>
+              <div className="p-3 bg-slate-100 rounded-lg border border-slate-200 text-center">
+                <div className="text-[11px] font-medium text-slate-600">Gas metana</div>
+                <div className="text-lg font-mono font-semibold text-slate-800">{selected.peak_gas_ppm} PPM</div>
               </div>
-              <div className="p-3 bg-rose-50 rounded-xl border border-rose-100 text-center">
-                <div className="text-xs font-bold text-rose-600 uppercase">Suhu Ruangan</div>
-                <div className="text-lg font-mono font-extrabold text-rose-700">{selected.temperature?.toFixed(1)} °C</div>
+              <div className="p-3 bg-slate-100 rounded-lg border border-slate-200 text-center">
+                <div className="text-[11px] font-medium text-slate-600">Suhu</div>
+                <div className="text-lg font-mono font-semibold text-slate-800">{selected.temperature?.toFixed(1)} °C</div>
               </div>
-              <div className="p-3 bg-sky-50 rounded-xl border border-sky-100 text-center">
-                <div className="text-xs font-bold text-sky-600 uppercase">Kelembapan</div>
-                <div className="text-lg font-mono font-extrabold text-sky-700">{selected.humidity?.toFixed(0)} %</div>
+              <div className="p-3 bg-slate-100 rounded-lg border border-slate-200 text-center">
+                <div className="text-[11px] font-medium text-slate-600">Kelembapan</div>
+                <div className="text-lg font-mono font-semibold text-slate-800">{selected.humidity?.toFixed(0)} %</div>
               </div>
             </div>
 
             {/* Markdown Plan Content */}
             <div className="bg-slate-50 p-4 rounded-xl border border-slate-200 text-slate-800">
-              <div className="text-xs font-extrabold text-sky-700 uppercase tracking-wider mb-2 flex items-center gap-1.5">
-                <span className="w-2 h-2 rounded-full bg-sky-600" />
-                Instruksi Penanganan Darurat oleh Gemini AI
+              <div className="text-[11px] font-semibold text-slate-600 uppercase tracking-[0.12em] mb-2 flex items-center gap-2">
+                <span className="w-2 h-2 rounded-full bg-slate-500" />
+                Langkah penanganan yang disarankan
               </div>
               <div className="markdown-light text-sm">
                 {selected.ai_action_plan ? (
@@ -239,13 +264,88 @@ export default function AlertsPage() {
               </div>
             </div>
 
+              {/* Action utilities */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex gap-2">
+                  <button
+                    className="btn-secondary-white py-1 px-3 text-xs"
+                    onClick={() => navigator.clipboard?.writeText(selected.ai_action_plan || "")}
+                  >
+                    Salin langkah
+                  </button>
+                  <button
+                    className="btn-secondary-white py-1 px-3 text-xs"
+                    onClick={() => {
+                      const url = `/ai-assistant?device=${encodeURIComponent(selected.device_id)}&ts=${encodeURIComponent(selected.timestamp)}`;
+                      window.open(url, "_blank");
+                    }}
+                  >
+                    Tanya asisten
+                  </button>
+                </div>
+                <div className="text-xs text-slate-500">Riwayat sensor sekitar kejadian</div>
+              </div>
+
+              {/* Telemetry list / table */}
+              <div className="mt-3">
+                {telemetryLoading ? (
+                  <div className="text-sm text-slate-400">Memuat data telemetry...</div>
+                ) : selectedTelemetry && selectedTelemetry.length > 0 ? (
+                  <div className="overflow-x-auto bg-white rounded-lg border border-slate-100 p-2">
+                    <div className="flex items-center justify-end mb-2">
+                      <button
+                        className="btn-secondary-white py-1 px-2 text-xs"
+                        onClick={() => {
+                          const rows = selectedTelemetry.map((r: any) => ({
+                            ts: r.timestamp,
+                            temperature: r.metrics?.temperature ?? "",
+                            humidity: r.metrics?.humidity ?? "",
+                            gas_ppm: r.metrics?.gas_ppm ?? "",
+                          }));
+                          const csv = [Object.keys(rows[0]).join(",")].concat(rows.map((row: any) => Object.values(row).join(","))).join("\n");
+                          const blob = new Blob([csv], { type: "text/csv" });
+                          const a = document.createElement("a");
+                          a.href = URL.createObjectURL(blob);
+                          a.download = `${selected.device_id}_telemetry_${selected._id}.csv`;
+                          a.click();
+                        }}
+                      >
+                        Unduh CSV
+                      </button>
+                    </div>
+                    <table className="w-full text-xs">
+                      <thead>
+                        <tr className="text-left text-slate-500">
+                          <th className="pr-4">Timestamp</th>
+                          <th className="pr-4">Temp (°C)</th>
+                          <th className="pr-4">Humidity (%)</th>
+                          <th className="pr-4">Gas (PPM)</th>
+                        </tr>
+                      </thead>
+                      <tbody>
+                        {selectedTelemetry.map((row: any) => (
+                          <tr key={row.timestamp} className="border-t border-slate-100">
+                            <td className="py-1 font-mono">{new Date(row.timestamp).toLocaleString()}</td>
+                            <td className="py-1">{row.metrics?.temperature ?? "-"}</td>
+                            <td className="py-1">{row.metrics?.humidity ?? "-"}</td>
+                            <td className="py-1">{row.metrics?.gas_ppm ?? "-"}</td>
+                          </tr>
+                        ))}
+                      </tbody>
+                    </table>
+                  </div>
+                ) : (
+                  <div className="text-sm text-slate-400">Tidak ada data telemetry di rentang waktu ini.</div>
+                )}
+              </div>
+
             {!selected.resolved && (
               <div className="flex justify-end pt-2 border-t border-slate-100">
                 <button
                   className="btn-primary-blue bg-emerald-600 hover:bg-emerald-700"
                   onClick={() => { handleResolve(selected._id); setSelected(null); }}
                 >
-                  <CheckCircle size={15} /> Tandai Insiden Selesai
+                  <CheckCircle size={15} /> Tutup insiden
                 </button>
               </div>
             )}

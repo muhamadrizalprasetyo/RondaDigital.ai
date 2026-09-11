@@ -62,9 +62,12 @@ async def lifespan(app: FastAPI):
         paho_mqtt.CallbackAPIVersion.VERSION2,
         client_id="rondadigital-api-publisher",
     )
-    _publish_client.connect(MQTT_BROKER, MQTT_PORT, keepalive=60)
-    _publish_client.loop_start()
-    print("[FastAPI] Publisher client connected")
+    try:
+        _publish_client.connect_async(MQTT_BROKER, MQTT_PORT, keepalive=60)
+        _publish_client.loop_start()
+        print(f"[FastAPI] Publisher client initialized → background connecting to {MQTT_BROKER}:{MQTT_PORT}")
+    except Exception as e:
+        print(f"[FastAPI] ⚠️  MQTT publisher warning: {e}")
 
     yield  # ←── app runs here ───
 
@@ -283,13 +286,14 @@ async def get_incidents(
 @app.patch("/api/incidents/{incident_id}/resolve", summary="Mark incident as resolved")
 async def resolve_incident(incident_id: str, background_tasks: BackgroundTasks):
     db = get_db()
+    query_list = [{"_id": incident_id}]
     try:
-        oid = ObjectId(incident_id)
+        query_list.append({"_id": ObjectId(incident_id)})
     except Exception:
-        raise HTTPException(status_code=400, detail="Invalid incident ID")
+        pass
 
     result = await db["incident_logs"].find_one_and_update(
-        {"_id": oid},
+        {"$or": query_list},
         {"$set": {"resolved": True, "resolved_at": datetime.now(timezone.utc)}},
         return_document=True,
     )
@@ -310,10 +314,29 @@ async def resolve_incident(incident_id: str, background_tasks: BackgroundTasks):
 # Device Config — Publish to MQTT
 # ============================================================
 class ConfigPayload(BaseModel):
-    gas_warning_ppm:  int | None   = None
-    gas_critical_ppm: int | None   = None
-    temp_warning_c:   float | None = None
-    temp_critical_c:  float | None = None
+    gas_warning_ppm:     int | None   = None
+    gas_critical_ppm:    int | None   = None
+    temp_warning_c:      float | None = None
+    temp_critical_c:     float | None = None
+    wifi_ssid:           str | None   = None
+    wifi_password:       str | None   = None
+    mqtt_broker:         str | None   = None
+    mqtt_port:           int | None   = None
+    update_interval_sec: int | None   = None
+
+
+# Active in-memory config store
+_active_config = {
+    "gas_warning_ppm":     1500,
+    "gas_critical_ppm":    2500,
+    "temp_warning_c":      35.0,
+    "temp_critical_c":     40.0,
+    "wifi_ssid":           "Sekretariat_HMTI_WiFi",
+    "wifi_password":       "",
+    "mqtt_broker":         "192.168.1.6",
+    "mqtt_port":           1883,
+    "update_interval_sec": 2,
+}
 
 
 @app.post("/api/config", summary="Push threshold config to ESP32 via MQTT")
@@ -324,6 +347,9 @@ async def push_config(config: ConfigPayload):
     payload = {k: v for k, v in config.model_dump().items() if v is not None}
     if not payload:
         raise HTTPException(status_code=400, detail="No config values provided")
+
+    # Update active config store
+    _active_config.update(payload)
 
     topic = "rondadigital/zone1/config"
     info  = _publish_client.publish(topic, json.dumps(payload), qos=1)
@@ -338,13 +364,7 @@ async def push_config(config: ConfigPayload):
 
 @app.get("/api/config/current", summary="Get last known config from DB")
 async def get_current_config():
-    # Return the defaults — in production this would be stored in DB
-    return {
-        "gas_warning_ppm":  1500,
-        "gas_critical_ppm": 2500,
-        "temp_warning_c":   35.0,
-        "temp_critical_c":  40.0,
-    }
+    return _active_config
 
 
 # ============================================================

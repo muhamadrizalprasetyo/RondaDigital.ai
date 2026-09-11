@@ -132,12 +132,12 @@ export default function GaugeMeter({
         <div className="text-xs font-semibold text-slate-500">{label}</div>
         {isCritical ? (
           <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-rose-600">
-            <span className="w-1.5 h-1.5 rounded-full bg-rose-500 animate-ping" />
+            <span className="w-1.5 h-1.5 rounded-sm bg-rose-500" />
             Melebihi Batas Aman
           </span>
         ) : (
           <span className="inline-flex items-center gap-1.5 text-xs font-medium text-emerald-600">
-            <span className="w-1.5 h-1.5 rounded-full bg-emerald-500" />
+            <span className="w-1.5 h-1.5 rounded-sm bg-emerald-500" />
             Kondisi Terkendali
           </span>
         )}

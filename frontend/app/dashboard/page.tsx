@@ -39,11 +39,17 @@ const CustomTooltip = ({ active, payload, label }: any) => {
 };
 
 export default function DashboardPage() {
-  const [data, setData]           = useState<TelemetryPoint[]>([]);
-  const [latest, setLatest]       = useState<TelemetryPoint | null>(null);
+  const [data, setData] = useState<TelemetryPoint[]>([]);
+  const [latest, setLatest] = useState<TelemetryPoint | null>(null);
   const [connected, setConnected] = useState(false);
   const [lastUpdate, setLastUpdate] = useState<string>("");
-  const eventSourceRef            = useRef<EventSource | null>(null);
+  const [activeConfig, setActiveConfig] = useState({
+    gas_warning_ppm: 1500,
+    gas_critical_ppm: 2500,
+    temp_warning_c: 35,
+    temp_critical_c: 40,
+  });
+  const eventSourceRef = useRef<EventSource | null>(null);
 
   const connectSSE = useCallback(() => {
     if (eventSourceRef.current) eventSourceRef.current.close();
@@ -59,12 +65,12 @@ export default function DashboardPage() {
         if (msg.type !== "telemetry") return;
 
         const point: TelemetryPoint = {
-          ts:          msg.ts,
+          ts: msg.ts,
           temperature: msg.temperature ?? 0,
-          humidity:    msg.humidity ?? 0,
-          gas_ppm:     msg.gas_ppm ?? 0,
-          status:      msg.status ?? "NORMAL",
-          time:        new Date(msg.ts).toLocaleTimeString("id-ID", {
+          humidity: msg.humidity ?? 0,
+          gas_ppm: msg.gas_ppm ?? 0,
+          status: msg.status ?? "NORMAL",
+          time: new Date(msg.ts).toLocaleTimeString("id-ID", {
             hour: "2-digit", minute: "2-digit", second: "2-digit",
           }),
         };
@@ -77,7 +83,7 @@ export default function DashboardPage() {
             ? next.slice(next.length - MAX_CHART_POINTS)
             : next;
         });
-      } catch {/* ignore */}
+      } catch {/* ignore */ }
     };
 
     es.onerror = () => {
@@ -88,17 +94,32 @@ export default function DashboardPage() {
   }, []);
 
   useEffect(() => {
+    // Fetch active threshold config
+    fetch(`${API_URL}/api/config/current`)
+      .then((r) => r.json())
+      .then((c) => {
+        if (c.gas_warning_ppm) {
+          setActiveConfig({
+            gas_warning_ppm: c.gas_warning_ppm,
+            gas_critical_ppm: c.gas_critical_ppm,
+            temp_warning_c: c.temp_warning_c,
+            temp_critical_c: c.temp_critical_c,
+          });
+        }
+      })
+      .catch(() => {});
+
     fetch(`${API_URL}/api/telemetry?limit=60`)
       .then((r) => r.json())
       .then((res) => {
         if (res.data?.length) {
           const points: TelemetryPoint[] = res.data.map((d: any) => ({
-            ts:          d.timestamp,
+            ts: d.timestamp,
             temperature: d.metrics?.temperature ?? 0,
-            humidity:    d.metrics?.humidity ?? 0,
-            gas_ppm:     d.metrics?.gas_ppm ?? 0,
-            status:      d.status ?? "NORMAL",
-            time:        new Date(d.timestamp).toLocaleTimeString("id-ID", {
+            humidity: d.metrics?.humidity ?? 0,
+            gas_ppm: d.metrics?.gas_ppm ?? 0,
+            status: d.status ?? "NORMAL",
+            time: new Date(d.timestamp).toLocaleTimeString("id-ID", {
               hour: "2-digit", minute: "2-digit",
             }),
           }));
@@ -106,146 +127,130 @@ export default function DashboardPage() {
           setLatest(points[points.length - 1]);
         }
       })
-      .catch(() => {});
+      .catch(() => { });
 
     connectSSE();
     return () => eventSourceRef.current?.close();
   }, [connectSSE]);
 
-  const temp     = latest?.temperature ?? 0;
+  const temp = latest?.temperature ?? 0;
   const humidity = latest?.humidity ?? 0;
-  const gas      = latest?.gas_ppm ?? 0;
-  const status   = latest?.status ?? "NORMAL";
+  const gas = latest?.gas_ppm ?? 0;
+  const status = latest?.status ?? "NORMAL";
 
   return (
     <div className="space-y-5">
-      {/* Top Banner / Status Overview */}
-      <div className="bg-white px-6 py-5 rounded-2xl border border-slate-200/80 shadow-2xs flex flex-wrap items-center justify-between gap-4">
+      <div className="panel-header">
         <div>
-          <h1 className="text-xl font-extrabold text-slate-900 tracking-tight">Pemantauan Telemetri Real-Time</h1>
-          <p className="text-xs font-medium text-slate-500 mt-0.5">Node ESP32-S3 · Zone 1 - Kilang Utama · Sensor DHT11 &amp; MQ-4</p>
+          <p className="eyebrow">Monitoring live</p>
+          <h1 className="section-title">Pemantauan Telemetri Real-Time</h1>
         </div>
-        <div className="flex items-center gap-3">
+
+        <div className="status-row">
           <StatusBadge status={status} pulse={true} size="md" />
-          <span className="text-xs font-medium text-slate-500 flex items-center gap-2 border-l border-slate-200/80 pl-3.5">
-            <span className="relative flex items-center justify-center">
-              <span className={`w-2 h-2 rounded-full ${connected ? "bg-emerald-500" : "bg-rose-500"}`} />
-              {connected && <span className="absolute w-2 h-2 rounded-full bg-emerald-400 opacity-75 animate-ping" />}
-            </span>
+          <span className="inline-status">
+            <span className={`status-dot ${connected ? "online" : "offline"}`} />
             {connected ? "SSE Terhubung" : "Terputus"}
           </span>
           {lastUpdate && (
-            <span className="text-xs font-mono text-slate-400 flex items-center gap-1">
-              <RefreshCw size={11} className="text-slate-400" />
+            <span className="timestamp-pill">
+              <RefreshCw size={11} />
               {lastUpdate}
             </span>
           )}
         </div>
       </div>
 
-      {/* Metric Cards - Clean Data Focus */}
       <div className="grid grid-cols-1 md:grid-cols-3 gap-4">
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-xs transition-all">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
+        <div className="metric-card">
+          <div className="metric-meta">
             <span>Suhu Udara</span>
-            <Thermometer size={16} className="text-rose-500/80" />
+            <Thermometer size={16} className="metric-icon rose" />
           </div>
-          <div className="text-2xl font-extrabold font-mono text-slate-900 mt-2">
-            {temp.toFixed(1)} <span className="text-xs font-normal text-slate-500">°C</span>
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1 font-medium">
-            Batas Waspada: 35.0 °C
+          <div className="metric-value">
+            {temp.toFixed(1)} <span>°C</span>
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-xs transition-all">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Kelembapan Udara</span>
-            <Droplets size={16} className="text-sky-500/80" />
+        <div className="metric-card">
+          <div className="metric-meta">
+            <span>Kelembapan</span>
+            <Droplets size={16} className="metric-icon sky" />
           </div>
-          <div className="text-2xl font-extrabold font-mono text-slate-900 mt-2">
-            {humidity.toFixed(0)} <span className="text-xs font-normal text-slate-500">%</span>
-          </div>
-          <div className="text-[11px] text-slate-400 mt-1 font-medium">
-            Kelembapan Relatif Area
+          <div className="metric-value">
+            {humidity.toFixed(0)} <span>%</span>
           </div>
         </div>
 
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-2xs hover:shadow-xs transition-all">
-          <div className="flex items-center justify-between text-xs font-medium text-slate-500">
-            <span>Gas Metana (MQ-4)</span>
-            <Wind size={16} className={gas >= 2500 ? "text-rose-500" : gas >= 1500 ? "text-amber-500" : "text-sky-500"} />
+        <div className="metric-card">
+          <div className="metric-meta">
+            <span>Gas Metana</span>
+            <Wind size={16} className={gas >= activeConfig.gas_critical_ppm ? "metric-icon rose" : gas >= activeConfig.gas_warning_ppm ? "metric-icon amber" : "metric-icon sky"} />
           </div>
-          <div className="text-2xl font-extrabold font-mono text-slate-900 mt-2">
-            {gas.toLocaleString()} <span className="text-xs font-normal text-slate-500">PPM</span>
-          </div>
-          <div className="text-[11px] mt-1 font-medium" style={{ color: gas >= 2500 ? "#be123c" : gas >= 1500 ? "#b45309" : "#64748b" }}>
-            {gas >= 2500 ? "Melebihi Batas Bahaya (2500 PPM)" : gas >= 1500 ? "Waspada (1500 PPM)" : "Konsentrasi Normal"}
+          <div className="metric-value">
+            {gas.toLocaleString()} <span>PPM</span>
           </div>
         </div>
       </div>
 
-      {/* Main Content Grid */}
       <div className="grid grid-cols-1 lg:grid-cols-3 gap-5">
-        {/* Trend Chart */}
-        <div className="bg-white p-4 rounded-lg border border-slate-200 lg:col-span-2 flex flex-col justify-between">
-          <div className="flex items-center justify-between mb-3 border-b border-slate-100 pb-2.5">
+        <div className="panel chart-panel lg:col-span-2">
+          <div className="panel-head">
             <div>
-              <h2 className="text-sm font-bold text-slate-900">Grafik Tren Telemetri</h2>
-              <p className="text-[11px] text-slate-500">Riwayat 60 sampel terakhir</p>
+              <h2>Grafik Tren Telemetri</h2>
+              <p>Riwayat 60 sampel terakhir</p>
             </div>
-            <div className="flex items-center gap-3 text-[11px] font-semibold">
-              <span className="text-rose-600">● Suhu (°C)</span>
-              <span className="text-sky-600">● Kelembapan (%)</span>
-              <span className="text-sky-800">■ Metana (PPM)</span>
+            <div className="legend-row">
+              <span className="legend-item rose">Suhu</span>
+              <span className="legend-item sky">Kelembapan</span>
+              <span className="legend-item slate">Metana</span>
             </div>
           </div>
-          <div className="w-full h-[260px]">
+          <div className="chart-wrap">
             <ResponsiveContainer width="100%" height="100%">
               <ComposedChart data={data} margin={{ top: 5, right: 5, left: -15, bottom: 0 }}>
-                <CartesianGrid strokeDasharray="3 3" stroke="#F1F5F9" vertical={false} />
+                <CartesianGrid strokeDasharray="3 3" stroke="#E2E8F0" vertical={false} />
                 <XAxis dataKey="time" tick={{ fontSize: 10, fill: "#64748B" }} stroke="#E2E8F0" />
                 <YAxis yAxisId="left" domain={[0, 60]} tick={{ fontSize: 10, fill: "#64748B" }} stroke="#E2E8F0" />
                 <YAxis yAxisId="right" domain={[0, 5000]} orientation="right" tick={{ fontSize: 10, fill: "#64748B" }} stroke="#E2E8F0" />
                 <Tooltip content={<CustomTooltip />} />
-                <ReferenceLine yAxisId="right" y={2500} stroke="#EF4444" strokeDasharray="3 3" label={{ value: '2500 PPM', fill: '#EF4444', fontSize: 10 }} />
-                <ReferenceLine yAxisId="right" y={1500} stroke="#F59E0B" strokeDasharray="3 3" label={{ value: '1500 PPM', fill: '#F59E0B', fontSize: 10 }} />
-                <Bar yAxisId="right" dataKey="gas_ppm" name="Gas Metana" fill="#CBD5E1" radius={[2, 2, 0, 0]} barSize={10} />
+                <ReferenceLine yAxisId="right" y={activeConfig.gas_critical_ppm} stroke="#EF4444" strokeDasharray="3 3" label={{ value: `${activeConfig.gas_critical_ppm} PPM`, fill: '#EF4444', fontSize: 10 }} />
+                <ReferenceLine yAxisId="right" y={activeConfig.gas_warning_ppm} stroke="#F59E0B" strokeDasharray="3 3" label={{ value: `${activeConfig.gas_warning_ppm} PPM`, fill: '#F59E0B', fontSize: 10 }} />
+                <Bar yAxisId="right" dataKey="gas_ppm" name="Gas Metana" fill="#DDE7F2" radius={[3, 3, 0, 0]} barSize={9} />
                 <Line yAxisId="left" type="monotone" dataKey="temperature" name="Suhu Udara" stroke="#E11D48" strokeWidth={2} dot={false} />
-                <Line yAxisId="left" type="monotone" dataKey="humidity" name="Kelembapan" stroke="#0284C7" strokeWidth={1.5} dot={false} />
+                <Line yAxisId="left" type="monotone" dataKey="humidity" name="Kelembapan" stroke="#0EA5E9" strokeWidth={1.6} dot={false} />
               </ComposedChart>
             </ResponsiveContainer>
           </div>
         </div>
 
-        {/* Gauge Card */}
-        <div className="bg-white p-4 rounded-lg border border-slate-200 flex flex-col items-center justify-between">
-          <div className="w-full border-b border-slate-100 pb-2 mb-1 text-center">
-            <h2 className="text-sm font-bold text-slate-900">Indikator Metana</h2>
-            <p className="text-[11px] text-slate-500">Nilai Seketika MQ-4</p>
+        <div className="panel gauge-panel">
+          <div className="panel-head centered">
+            <h2>Indikator Metana</h2>
           </div>
           <GaugeMeter
             value={gas}
             min={0}
-            max={5000}
-            warningThreshold={1500}
-            criticalThreshold={2500}
+            max={Math.max(5000, activeConfig.gas_critical_ppm + 500)}
+            warningThreshold={activeConfig.gas_warning_ppm}
+            criticalThreshold={activeConfig.gas_critical_ppm}
             unit="PPM"
             label="Metana (PPM)"
             size={180}
           />
-          <div className="w-full bg-slate-50 p-2.5 rounded-md border border-slate-200 text-xs font-mono space-y-1">
-            <div className="flex justify-between text-slate-600">
-              <span>Waspada:</span>
-              <span className="text-amber-600 font-bold">1,500 PPM</span>
+          <div className="threshold-box">
+            <div className="threshold-row">
+              <span>Waspada</span>
+              <strong className="text-amber-600">{activeConfig.gas_warning_ppm.toLocaleString()} PPM</strong>
             </div>
-            <div className="flex justify-between text-slate-600">
-              <span>Bahaya:</span>
-              <span className="text-red-600 font-bold">2,500 PPM</span>
+            <div className="threshold-row">
+              <span>Bahaya</span>
+              <strong className="text-rose-600">{activeConfig.gas_critical_ppm.toLocaleString()} PPM</strong>
             </div>
           </div>
         </div>
       </div>
+
 
       {/* Data Table */}
       {data.length > 0 && (

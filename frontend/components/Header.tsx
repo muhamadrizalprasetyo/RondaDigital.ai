@@ -39,43 +39,35 @@ export default function Header({
   };
 
   return (
-    <header className="h-14 bg-white border-b border-slate-200 px-6 flex items-center justify-between sticky top-0 z-30">
-      {/* Left: Device & Location Selector */}
-      <div className="flex items-center gap-3 text-xs">
-        <div className="flex items-center gap-2 text-slate-700 font-medium bg-slate-100/60 px-3 py-1.5 rounded-full border border-slate-200/80 cursor-pointer hover:bg-slate-100/90 transition-all">
-          <MapPin size={14} className="text-sky-600" />
+    <header className="header-shell">
+      <div className="header-left">
+        <div className="location-pill">
+          <MapPin size={14} className="location-icon" />
           <span>{location}</span>
-          <span className="text-slate-400 font-mono text-[11px]">({deviceName})</span>
-          <ChevronDown size={13} className="text-slate-400 ml-0.5" />
+          <span className="location-code">({deviceName})</span>
+          <ChevronDown size={13} className="chevron-icon" />
         </div>
       </div>
 
-      {/* Right: Actions & Profile */}
-      <div className="flex items-center gap-4 text-xs">
-        <button
-          className="p-1.5 text-slate-500 hover:text-slate-800 hover:bg-slate-100/80 rounded-full transition-colors relative"
-          title="Notifikasi"
-        >
+      <div className="header-right">
+        <button className="header-icon-button" title="Notifikasi" aria-label="Notifikasi">
           <Bell size={16} />
-          <span className="absolute top-1 right-1 w-1.5 h-1.5 bg-sky-600 rounded-full ring-2 ring-white" />
+          <span className="notification-dot" />
         </button>
 
-        <div className="h-4 w-[1px] bg-slate-200/80" />
-
-        <div className="flex items-center gap-2.5">
-          <div className="w-8 h-8 rounded-full bg-slate-900 text-white font-medium text-xs flex items-center justify-center font-mono shadow-xs">
-            {getInitials(userName)}
-          </div>
-          <div className="flex flex-col text-left">
-            <span className="font-semibold text-slate-900 leading-none">{userName}</span>
-            <span className="text-[10px] text-slate-500 mt-0.5 font-medium">{userRole}</span>
+        <div className="profile-block">
+          <div className="profile-avatar">{getInitials(userName)}</div>
+          <div className="profile-meta">
+            <span>{userName}</span>
+            <small>{userRole}</small>
           </div>
         </div>
 
         <button
           onClick={handleLogout}
-          className="p-1.5 text-slate-400 hover:text-rose-600 hover:bg-rose-50 rounded-lg transition-colors ml-1"
+          className="logout-button"
           title="Keluar (Logout)"
+          aria-label="Logout"
         >
           <LogOut size={16} />
         </button>

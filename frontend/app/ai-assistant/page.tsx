@@ -35,17 +35,17 @@ const QUICK_PROMPTS = [
 ];
 
 export default function AIAssistantPage() {
-  const [messages, setMessages]       = useState<Message[]>([WELCOME_MESSAGE]);
-  const [input, setInput]             = useState("");
-  const [loading, setLoading]         = useState(false);
-  const bottomRef                     = useRef<HTMLDivElement>(null);
-  const inputRef                      = useRef<HTMLTextAreaElement>(null);
+  const [messages, setMessages] = useState<Message[]>([WELCOME_MESSAGE]);
+  const [input, setInput] = useState("");
+  const [loading, setLoading] = useState(false);
+  const bottomRef = useRef<HTMLDivElement>(null);
+  const inputRef = useRef<HTMLTextAreaElement>(null);
 
   const buildHistory = (msgs: Message[]) =>
     msgs
       .filter((m) => m.role !== "assistant" || m.content !== WELCOME_MESSAGE.content)
       .map((m) => ({
-        role:  m.role === "user" ? "user" : "model",
+        role: m.role === "user" ? "user" : "model",
         parts: [{ text: m.content }],
       }));
 
@@ -62,7 +62,7 @@ export default function AIAssistantPage() {
         method: "POST",
         headers: { "Content-Type": "application/json" },
         body: JSON.stringify({
-          message:      text.trim(),
+          message: text.trim(),
           chat_history: buildHistory(next.slice(0, -1)),
         }),
       });
@@ -126,22 +126,20 @@ export default function AIAssistantPage() {
           >
             {/* Avatar */}
             <div
-              className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 shadow-xs ${
-                msg.role === "user"
+              className={`w-9 h-9 rounded-xl flex items-center justify-center flex-shrink-0 shadow-xs ${msg.role === "user"
                   ? "bg-sky-600 text-white"
                   : "bg-slate-100 text-sky-700 border border-slate-200"
-              }`}
+                }`}
             >
               {msg.role === "user" ? <User size={17} /> : <Bot size={17} />}
             </div>
 
             {/* Bubble */}
             <div
-              className={`rounded-2xl p-4 shadow-xs text-sm ${
-                msg.role === "user"
+              className={`rounded-2xl p-4 shadow-xs text-sm ${msg.role === "user"
                   ? "bg-sky-600 text-white"
                   : "bg-white border border-slate-200/90 text-slate-800"
-              }`}
+                }`}
             >
               {msg.role === "assistant" ? (
                 <div className="markdown-light">
@@ -151,9 +149,8 @@ export default function AIAssistantPage() {
                 <p className="whitespace-pre-wrap font-medium">{msg.content}</p>
               )}
               <div
-                className={`text-[10px] font-mono mt-2 text-right ${
-                  msg.role === "user" ? "text-sky-100" : "text-slate-400"
-                }`}
+                className={`text-[10px] font-mono mt-2 text-right ${msg.role === "user" ? "text-sky-100" : "text-slate-400"
+                  }`}
               >
                 {new Date(msg.ts).toLocaleTimeString("id-ID", { hour: "2-digit", minute: "2-digit" })}
               </div>
@@ -180,7 +177,7 @@ export default function AIAssistantPage() {
         {QUICK_PROMPTS.map((p) => (
           <button
             key={p}
-            className="btn-secondary-white text-xs py-1.5 px-3.5 whitespace-nowrap rounded-full bg-white hover:bg-sky-50 hover:text-sky-700 hover:border-sky-200"
+            className="btn-secondary-white text-xs py-1.5 px-3.5 whitespace-nowrap rounded-md bg-white hover:bg-sky-50 hover:text-sky-700 hover:border-sky-200"
             onClick={() => sendMessage(p)}
             disabled={loading}
           >

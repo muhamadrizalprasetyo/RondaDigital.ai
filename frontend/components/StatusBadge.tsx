@@ -30,12 +30,7 @@ export default function StatusBadge({
     return (
       <span className={`inline-flex items-center font-semibold text-rose-600 ${gapClass}`}>
         {showDot && (
-          <span className="relative flex items-center justify-center">
-            <span className={`rounded-full bg-rose-500 ${dotSize}`} />
-            {pulse && (
-              <span className={`absolute rounded-full bg-rose-400 opacity-75 animate-ping ${dotSize}`} />
-            )}
-          </span>
+          <span className={`inline-block ${dotSize} bg-rose-500 rounded-sm`} />
         )}
         <span>{text}</span>
       </span>
@@ -46,14 +41,7 @@ export default function StatusBadge({
     const text = customText || (s === "WARNING" ? "Waspada" : s);
     return (
       <span className={`inline-flex items-center font-medium text-amber-600 ${gapClass}`}>
-        {showDot && (
-          <span className="relative flex items-center justify-center">
-            <span className={`rounded-full bg-amber-500 ${dotSize}`} />
-            {pulse && (
-              <span className={`absolute rounded-full bg-amber-400 opacity-75 animate-pulse ${dotSize}`} />
-            )}
-          </span>
-        )}
+        {showDot && <span className={`inline-block ${dotSize} bg-amber-500 rounded-sm`} />}
         <span>{text}</span>
       </span>
     );
@@ -63,14 +51,7 @@ export default function StatusBadge({
   const text = customText || (s === "NORMAL" ? "Aman" : s === "AMAN" ? "Aman" : s);
   return (
     <span className={`inline-flex items-center font-medium text-emerald-600 ${gapClass}`}>
-      {showDot && (
-        <span className="relative flex items-center justify-center">
-          <span className={`rounded-full bg-emerald-500 ${dotSize}`} />
-          {pulse && (
-            <span className={`absolute rounded-full bg-emerald-400 opacity-60 animate-pulse ${dotSize}`} />
-          )}
-        </span>
-      )}
+      {showDot && <span className={`inline-block ${dotSize} bg-emerald-500 rounded-sm`} />}
       <span>{text}</span>
     </span>
   );

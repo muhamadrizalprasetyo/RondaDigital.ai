@@ -12,17 +12,26 @@ import google.generativeai as genai
 
 load_dotenv()
 
-genai.configure(api_key=os.getenv("GEMINI_API_KEY", ""))
-
-# Use gemini-2.0-flash for fast, cost-effective responses
-MODEL_NAME = "gemini-2.0-flash"
+# Default to gemini-3.6-flash for fast, accurate responses
+MODEL_NAME = "gemini-3.6-flash"
 
 
 def _get_model(system_instruction: str) -> genai.GenerativeModel:
-    return genai.GenerativeModel(
-        model_name=MODEL_NAME,
-        system_instruction=system_instruction,
-    )
+    # Ensure genai is configured with latest API key from env
+    key = os.getenv("GEMINI_API_KEY", "")
+    if key:
+        genai.configure(api_key=key)
+    try:
+        return genai.GenerativeModel(
+            model_name=MODEL_NAME,
+            system_instruction=system_instruction,
+        )
+    except Exception:
+        # Fallback to flash-latest
+        return genai.GenerativeModel(
+            model_name="gemini-flash-latest",
+            system_instruction=system_instruction,
+        )
 
 
 # ──────────────────────────────────────────────────────────────
@@ -77,14 +86,18 @@ Sertakan:
 Format respons dalam Markdown dengan bullet points yang jelas.
 """
 
-    loop = asyncio.get_event_loop()
-    model = _get_model(system_instruction)
+    try:
+        loop = asyncio.get_event_loop()
+        model = _get_model(system_instruction)
 
-    response = await loop.run_in_executor(
-        None,
-        lambda: model.generate_content(prompt)
-    )
-    return response.text
+        response = await loop.run_in_executor(
+            None,
+            lambda: model.generate_content(prompt)
+        )
+        return response.text
+    except Exception as e:
+        print(f"[Gemini Incident Plan Error] {e}")
+        return f"⚠️ Gagal membuat Action Plan otomatis: {e}"
 
 
 # ──────────────────────────────────────────────────────────────
@@ -118,14 +131,18 @@ Identifikasi tren yang perlu diperhatikan dan berikan wawasan pemeliharaan predi
 dalam tepat 3 kalimat dalam Bahasa Indonesia.
 """
 
-    loop = asyncio.get_event_loop()
-    model = _get_model(system_instruction)
+    try:
+        loop = asyncio.get_event_loop()
+        model = _get_model(system_instruction)
 
-    response = await loop.run_in_executor(
-        None,
-        lambda: model.generate_content(prompt)
-    )
-    return response.text
+        response = await loop.run_in_executor(
+            None,
+            lambda: model.generate_content(prompt)
+        )
+        return response.text
+    except Exception as e:
+        print(f"[Gemini Predictive Error] {e}")
+        return "Belum ada rekomendasi prediktif (periksa koneksi API Key Gemini)."
 
 
 # ──────────────────────────────────────────────────────────────
@@ -178,15 +195,21 @@ Ringkasan 24 jam:
 
     full_prompt = context_str + "\n\n" + user_message
 
-    loop = asyncio.get_event_loop()
-    model = _get_model(system_instruction)
+    try:
+        loop = asyncio.get_event_loop()
+        model = _get_model(system_instruction)
 
-    # Build conversation history for multi-turn chat
-    history = chat_history or []
-    chat = model.start_chat(history=history)
+        # Build conversation history for multi-turn chat
+        history = chat_history or []
+        chat = model.start_chat(history=history)
 
-    response = await loop.run_in_executor(
-        None,
-        lambda: chat.send_message(full_prompt)
-    )
-    return response.text
+        response = await loop.run_in_executor(
+            None,
+            lambda: chat.send_message(full_prompt)
+        )
+        return response.text
+    except Exception as e:
+        print(f"[Gemini AI Error] {e}")
+        if "API key not valid" in str(e) or "API_KEY_INVALID" in str(e):
+            return "⚠️ **Gagal terhubung ke Gemini AI**: API Key di file `backend/.env` tidak valid. Pastikan kamu mengambil API Key yang diawali `AIzaSy...` dari [Google AI Studio](https://aistudio.google.com/app/apikey)."
+        return f"⚠️ **Error pada Layanan AI**: {str(e)}"
