@@ -14,24 +14,33 @@ export interface AuthResponse {
 
 export function getToken(): string | null {
   if (typeof window === "undefined") return null;
-  return localStorage.getItem("ronda_token");
+  return localStorage.getItem("ronda_token") || sessionStorage.getItem("ronda_token");
 }
 
-export function setSession(token: string, user: UserProfile) {
+export function setSession(token: string, user: UserProfile, remember = true) {
   if (typeof window === "undefined") return;
-  localStorage.setItem("ronda_token", token);
-  localStorage.setItem("ronda_user", JSON.stringify(user));
-  document.cookie = `ronda_token=${token}; path=/; max-age=86400; SameSite=Lax`;
+  const storage = remember ? localStorage : sessionStorage;
+  const otherStorage = remember ? sessionStorage : localStorage;
+  otherStorage.removeItem("ronda_token");
+  otherStorage.removeItem("ronda_user");
+  storage.setItem("ronda_token", token);
+  storage.setItem("ronda_user", JSON.stringify(user));
 }
 
 export function clearSession() {
   if (typeof window === "undefined") return;
   localStorage.removeItem("ronda_token");
   localStorage.removeItem("ronda_user");
+  sessionStorage.removeItem("ronda_token");
+  sessionStorage.removeItem("ronda_user");
   document.cookie = "ronda_token=; path=/; max-age=0;";
 }
 
-export async function loginApi(email: string, password_raw: string): Promise<AuthResponse> {
+export async function loginApi(
+  email: string,
+  password_raw: string,
+  remember = true,
+): Promise<AuthResponse> {
   const res = await fetch(`${API_URL}/api/auth/login`, {
     method: "POST",
     headers: { "Content-Type": "application/json" },
@@ -43,7 +52,7 @@ export async function loginApi(email: string, password_raw: string): Promise<Aut
     throw new Error(data.detail || "Gagal masuk. Periksa email dan kata sandi Anda.");
   }
 
-  setSession(data.access_token, data.user);
+  setSession(data.access_token, data.user, remember);
   return data;
 }
 
@@ -70,11 +79,6 @@ export async function verifyTokenApi(): Promise<UserProfile | null> {
     }
     return data.user || null;
   } catch {
-    // If backend is unreachable, fallback to cached user session
-    const cached = localStorage.getItem("ronda_user");
-    if (cached) {
-      try { return JSON.parse(cached); } catch {}
-    }
     return null;
   }
 }

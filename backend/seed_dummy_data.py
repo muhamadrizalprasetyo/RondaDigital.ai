@@ -19,11 +19,11 @@ from pymongo import ASCENDING, DESCENDING
 
 load_dotenv()
 
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+MONGO_URI = os.getenv("MONGO_URI", "mongodb://127.0.0.1:27017")
 MONGO_DB  = os.getenv("MONGO_DB", "rondadigital")
 
 DEVICE_ID = "esp32-zone1"
-LOCATION  = "Zone 1 - Server Room"
+LOCATION  = "Sekretariat HMTI"
 
 # ── Rentang data realistis ─────────────────────────────────────
 TEMP_BASE     = 28.0   # °C baseline

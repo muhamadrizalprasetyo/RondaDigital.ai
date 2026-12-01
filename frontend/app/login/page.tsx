@@ -9,11 +9,13 @@ import { loginApi } from "@/lib/auth";
 
 export default function LoginPage() {
   const router = useRouter();
-  const [email, setEmail] = useState("operator@rondadigital.ai");
-  const [password, setPassword] = useState("password123");
+  const [email, setEmail] = useState("");
+  const [password, setPassword] = useState("");
+  const [rememberMe, setRememberMe] = useState(true);
   const [showPassword, setShowPassword] = useState(false);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState("");
+  const [resetInfo, setResetInfo] = useState(false);
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -23,22 +25,17 @@ export default function LoginPage() {
     }
 
     setError("");
+    setResetInfo(false);
     setLoading(true);
 
     try {
-      await loginApi(email, password);
+      await loginApi(email, password, rememberMe);
       router.replace("/dashboard");
-    } catch (err: any) {
-      setError(err.message || "Email atau kata sandi tidak valid.");
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Email atau kata sandi tidak valid.");
     } finally {
       setLoading(false);
     }
-  };
-
-  const setDemoAccount = (demoEmail: string, demoPass: string) => {
-    setEmail(demoEmail);
-    setPassword(demoPass);
-    setError("");
   };
 
   return (
@@ -58,8 +55,13 @@ export default function LoginPage() {
         </div>
 
         {error && (
-          <div className="bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2 rounded-md">
+          <div role="alert" className="bg-rose-50 border border-rose-200 text-rose-700 text-xs px-3 py-2 rounded-md">
             {error}
+          </div>
+        )}
+        {resetInfo && (
+          <div role="note" className="bg-sky-50 border border-sky-200 text-sky-800 text-xs px-3 py-2 rounded-md">
+            Hubungi Administrator K3 untuk melakukan reset kata sandi akun Anda.
           </div>
         )}
 
@@ -86,8 +88,8 @@ export default function LoginPage() {
               </label>
               <button
                 type="button"
-                className="text-xs text-sky-600 hover:underline"
-                onClick={() => alert("Hubungi Administrator untuk me-reset kata sandi.")}
+                className="text-xs text-sky-600 hover:underline cursor-pointer"
+                onClick={() => setResetInfo((prev) => !prev)}
               >
                 Lupa kata sandi?
               </button>
@@ -104,6 +106,7 @@ export default function LoginPage() {
               <button
                 type="button"
                 onClick={() => setShowPassword(!showPassword)}
+                aria-label={showPassword ? "Sembunyikan kata sandi" : "Tampilkan kata sandi"}
                 className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-600"
               >
                 {showPassword ? <EyeOff size={16} /> : <Eye size={16} />}
@@ -115,7 +118,8 @@ export default function LoginPage() {
             <label className="flex items-center gap-2 cursor-pointer select-none">
               <input
                 type="checkbox"
-                defaultChecked
+                checked={rememberMe}
+                onChange={(e) => setRememberMe(e.target.checked)}
                 className="w-4 h-4 rounded text-sky-600 border-slate-300 focus:ring-sky-500"
               />
               <span className="text-xs text-slate-600">Ingat saya</span>
@@ -130,28 +134,6 @@ export default function LoginPage() {
             {loading ? <Loader2 className="animate-spin" size={16} /> : "Masuk"}
           </button>
         </form>
-
-        {/* Demo Fast Fill Links */}
-        <div className="pt-3 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
-          <span>Isi otomatis:</span>
-          <div className="flex items-center gap-2">
-            <button
-              type="button"
-              onClick={() => setDemoAccount("operator@rondadigital.ai", "password123")}
-              className="text-sky-600 hover:underline font-medium"
-            >
-              Operator
-            </button>
-            <span>•</span>
-            <button
-              type="button"
-              onClick={() => setDemoAccount("admin@rondadigital.ai", "admin123")}
-              className="text-sky-600 hover:underline font-medium"
-            >
-              Admin
-            </button>
-          </div>
-        </div>
       </div>
     </div>
   );

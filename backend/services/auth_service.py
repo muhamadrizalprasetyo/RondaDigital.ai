@@ -9,8 +9,11 @@ import json
 import base64
 from datetime import datetime, timezone, timedelta
 from typing import Optional
+from dotenv import load_dotenv
 
-JWT_SECRET = os.getenv("JWT_SECRET", "rondadigital-iiot-k3-super-secret-key-2026")
+load_dotenv()
+
+JWT_SECRET = os.getenv("JWT_SECRET", "")
 JWT_ALGORITHM = "HS256"
 TOKEN_EXPIRE_HOURS = 24
 
@@ -40,7 +43,14 @@ def _urlsafe_b64decode(data: str) -> bytes:
 def hash_password(password: str) -> str:
     return hashlib.sha256(password.encode()).hexdigest()
 
+def validate_jwt_secret() -> None:
+    if len(JWT_SECRET) < 32 or JWT_SECRET.lower().startswith(("your_", "replace_")):
+        raise RuntimeError(
+            "JWT_SECRET must be a private random value with at least 32 characters."
+        )
+
 def create_access_token(payload_data: dict, expires_hours: int = TOKEN_EXPIRE_HOURS) -> str:
+    validate_jwt_secret()
     header = {"alg": JWT_ALGORITHM, "typ": "JWT"}
     header_json = json.dumps(header, separators=(",", ":")).encode("utf-8")
     encoded_header = _urlsafe_b64encode(header_json)
@@ -66,7 +76,12 @@ def verify_access_token(token: str) -> Optional[dict]:
             return None
         
         encoded_header, encoded_payload, encoded_signature = parts
+        header = json.loads(_urlsafe_b64decode(encoded_header).decode("utf-8"))
+        if header.get("alg") != JWT_ALGORITHM:
+            return None
+
         signing_input = f"{encoded_header}.{encoded_payload}".encode("utf-8")
+        validate_jwt_secret()
         expected_sig = hmac.new(JWT_SECRET.encode("utf-8"), signing_input, hashlib.sha256).digest()
         actual_sig = _urlsafe_b64decode(encoded_signature)
 
@@ -77,7 +92,7 @@ def verify_access_token(token: str) -> Optional[dict]:
         payload = json.loads(payload_bytes.decode("utf-8"))
 
         exp = payload.get("exp")
-        if exp and datetime.now(timezone.utc).timestamp() > exp:
+        if type(exp) is not int or datetime.now(timezone.utc).timestamp() >= exp:
             return None  # Token expired
 
         return payload

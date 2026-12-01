@@ -14,7 +14,7 @@ from dotenv import load_dotenv
 
 from db.mongo import get_db, init_collections
 from services.gemini_service import generate_incident_plan
-from services.telegram_notifier import send_critical_alert
+from services.fonnte_notifier import send_critical_alert
 
 load_dotenv()
 
@@ -22,11 +22,39 @@ MQTT_BROKER = os.getenv("MQTT_BROKER", "localhost")
 MQTT_PORT   = int(os.getenv("MQTT_PORT", 1883))
 TOPIC_SUB   = "rondadigital/zone1/#"
 
-# ── Shared asyncio event loop (owned by listener thread) ─────
+# ── FastAPI loop used to dispatch messages from the Paho thread ─
 _loop: asyncio.AbstractEventLoop | None = None
+_mqtt_client: mqtt_client.Client | None = None
 
-# ── SSE broadcast queue (consumed by FastAPI /api/stream) ────
-sse_queue: asyncio.Queue = asyncio.Queue(maxsize=500)
+# ── Per-client SSE queues ─────────────────────────────────────
+_sse_subscribers: set[asyncio.Queue] = set()
+
+
+def subscribe_sse() -> asyncio.Queue:
+    queue: asyncio.Queue = asyncio.Queue(maxsize=500)
+    _sse_subscribers.add(queue)
+    return queue
+
+
+def unsubscribe_sse(queue: asyncio.Queue) -> None:
+    _sse_subscribers.discard(queue)
+
+
+def broadcast_sse(data: dict) -> None:
+    for queue in tuple(_sse_subscribers):
+        if queue.full():
+            try:
+                queue.get_nowait()
+            except asyncio.QueueEmpty:
+                pass
+        try:
+            queue.put_nowait(data)
+        except asyncio.QueueFull:
+            pass
+
+
+def mqtt_listener_connected() -> bool:
+    return _mqtt_client is not None and _mqtt_client.is_connected()
 
 
 # ============================================================
@@ -82,14 +110,14 @@ async def _handle_telemetry(data: dict):
         "timestamp": datetime.now(timezone.utc),
         "metadata": {
             "device_id": data.get("device_id", "unknown"),
-            "location":  data.get("location", "Unknown"),
+            "location":  data.get("location", "Sekretariat HMTI"),
         },
         "metrics": {
             "temperature": data.get("temperature", 0.0),
             "humidity":    data.get("humidity", 0.0),
             "gas_ppm":     data.get("gas_ppm", 0),
         },
-        "status":         data.get("status", "NORMAL"),
+        "status":         data.get("status") or "UNKNOWN",
         "trigger_reason": data.get("trigger_reason", "unknown"),
     }
     await db["telemetry_logs"].insert_one(doc)
@@ -101,22 +129,20 @@ async def _handle_telemetry(data: dict):
         "temperature": data.get("temperature"),
         "humidity":    data.get("humidity"),
         "gas_ppm":     data.get("gas_ppm"),
-        "status":      data.get("status"),
+        "status":      data.get("status") or "UNKNOWN",
         "ts":          datetime.now(timezone.utc).isoformat(),
     }
-    try:
-        sse_queue.put_nowait(sse_payload)
-    except asyncio.QueueFull:
-        pass  # Drop oldest is handled by consumer
+    broadcast_sse(sse_payload)
 
 
 async def _handle_alert(data: dict):
-    status    = data.get("status", "NORMAL")
+    status    = data.get("status") or "UNKNOWN"
     gas_ppm   = data.get("gas_ppm", 0)
     temp      = data.get("temperature", 0.0)
     humidity  = data.get("humidity", 0.0)
     device_id = data.get("device_id", "unknown")
-    location  = data.get("location", "Zone 1")
+    location  = data.get("location", "Sekretariat HMTI")
+    trigger_reason = data.get("trigger_reason", "critical_threshold")
 
     # Always push alert event to SSE queue for real-time UI notification
     sse_payload = {
@@ -126,57 +152,77 @@ async def _handle_alert(data: dict):
         "gas_ppm":     gas_ppm,
         "temperature": temp,
         "humidity":    humidity,
+        "trigger_reason": trigger_reason,
         "ts":          datetime.now(timezone.utc).isoformat(),
     }
-    try:
-        sse_queue.put_nowait(sse_payload)
-    except asyncio.QueueFull:
-        pass
+    broadcast_sse(sse_payload)
 
-    if status != "CRITICAL":
-        return  # Only generate AI incident action plan & Telegram for CRITICAL alerts
+    if status not in {"WARNING", "CRITICAL"}:
+        return
 
     db = get_db()
 
-    # ── Fetch last 10 minutes of telemetry for context ───────
-    from datetime import timedelta
-    cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
-    cursor = db["telemetry_logs"].find(
-        {
-            "metadata.device_id": device_id,
-            "timestamp": {"$gte": cutoff},
-        },
-        {"metrics": 1, "status": 1, "timestamp": 1, "_id": 0},
-    ).sort("timestamp", 1)
-
-    telemetry_array = []
-    async for doc in cursor:
-        telemetry_array.append({
-            "timestamp":   doc["timestamp"].isoformat(),
-            "temperature": doc["metrics"].get("temperature"),
-            "humidity":    doc["metrics"].get("humidity"),
-            "gas_ppm":     doc["metrics"].get("gas_ppm"),
-            "status":      doc.get("status"),
-        })
-
-    # ── Run Gemini & Telegram concurrently ───────────────────
     ai_plan = ""
-    try:
-        gemini_task   = generate_incident_plan(telemetry_array)
-        telegram_task = send_critical_alert(device_id, gas_ppm, temp, humidity, location)
-        results       = await asyncio.gather(gemini_task, telegram_task, return_exceptions=True)
-        ai_plan       = results[0] if isinstance(results[0], str) else "AI plan generation failed."
-    except Exception as e:
-        print(f"[Alert] AI/Telegram error: {e}")
-        ai_plan = f"Error generating plan: {e}"
+    peak_gas_ppm = gas_ppm if isinstance(gas_ppm, (int, float)) else 0
+
+    if status == "CRITICAL":
+        # ── Fetch last 10 minutes of telemetry for context ───────
+        from datetime import timedelta
+        cutoff = datetime.now(timezone.utc) - timedelta(minutes=10)
+        cursor = db["telemetry_logs"].find(
+            {
+                "metadata.device_id": device_id,
+                "timestamp": {"$gte": cutoff},
+            },
+            {"metrics": 1, "status": 1, "timestamp": 1, "_id": 0},
+        ).sort("timestamp", 1)
+
+        telemetry_array = []
+        async for doc in cursor:
+            telemetry_array.append({
+                "timestamp":   doc["timestamp"].isoformat(),
+                "temperature": doc["metrics"].get("temperature"),
+                "humidity":    doc["metrics"].get("humidity"),
+                "gas_ppm":     doc["metrics"].get("gas_ppm"),
+                "status":      doc.get("status"),
+            })
+
+        gas_readings = [
+            reading["gas_ppm"]
+            for reading in telemetry_array
+            if isinstance(reading.get("gas_ppm"), (int, float))
+        ]
+        if isinstance(gas_ppm, (int, float)):
+            gas_readings.append(gas_ppm)
+        peak_gas_ppm = max(gas_readings, default=0)
+
+        # Only critical alerts trigger AI planning and WhatsApp notifications.
+        try:
+            current_event = {
+                "status": status,
+                "trigger_reason": trigger_reason,
+                "gas_ppm": gas_ppm,
+                "temperature": temp,
+                "humidity": humidity,
+            }
+            gemini_task = generate_incident_plan(telemetry_array, current_event)
+            whatsapp_task = send_critical_alert(
+                device_id, gas_ppm, temp, humidity, location, trigger_reason
+            )
+            results = await asyncio.gather(gemini_task, whatsapp_task, return_exceptions=True)
+            ai_plan = results[0] if isinstance(results[0], str) else "AI plan generation failed."
+        except Exception as e:
+            print(f"[Alert] AI/WhatsApp error: {e}")
+            ai_plan = f"Error generating plan: {e}"
 
     # ── Persist incident log ──────────────────────────────────
     incident = {
         "timestamp":    datetime.now(timezone.utc),
         "device_id":    device_id,
         "location":     location,
-        "severity":     "CRITICAL",
-        "peak_gas_ppm": gas_ppm,
+        "severity":     status,
+        "peak_gas_ppm": peak_gas_ppm,
+        "trigger_reason": trigger_reason,
         "temperature":  temp,
         "humidity":     humidity,
         "ai_action_plan": ai_plan,
@@ -184,19 +230,6 @@ async def _handle_alert(data: dict):
     }
     result = await db["incident_logs"].insert_one(incident)
     print(f"[Alert] Incident logged: {result.inserted_id}")
-
-    # ── Push to SSE queue ─────────────────────────────────────
-    sse_payload = {
-        "type":      "alert",
-        "device_id": device_id,
-        "status":    "CRITICAL",
-        "gas_ppm":   gas_ppm,
-        "ts":        datetime.now(timezone.utc).isoformat(),
-    }
-    try:
-        sse_queue.put_nowait(sse_payload)
-    except asyncio.QueueFull:
-        pass
 
 
 # ============================================================
@@ -207,7 +240,7 @@ def start_mqtt_listener(loop: asyncio.AbstractEventLoop):
     Called from api.py lifespan. Starts paho client in a daemon thread
     and binds it to the provided asyncio event loop.
     """
-    global _loop
+    global _loop, _mqtt_client
     _loop = loop
 
     client = mqtt_client.Client(
@@ -218,6 +251,7 @@ def start_mqtt_listener(loop: asyncio.AbstractEventLoop):
     client.on_connect    = on_connect
     client.on_disconnect = on_disconnect
     client.on_message    = on_message
+    _mqtt_client = client
 
     def _run():
         try:

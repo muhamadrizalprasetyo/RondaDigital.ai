@@ -1,20 +1,17 @@
 "use client";
 
 import { useEffect, useState } from "react";
-import { Cpu, Sliders, Save, RotateCcw, Loader2, CheckCircle, Radio, Wifi, Server, Key, Clock } from "lucide-react";
-
-const API_URL = process.env.NEXT_PUBLIC_API_URL || "http://localhost:8000";
+import Image from "next/image";
+import { Save, RotateCcw, Loader2, CheckCircle, Clock } from "lucide-react";
+import { MotionSection } from "@/components/MotionPrimitives";
+import { apiFetch } from "@/lib/api";
 
 interface Config {
   gas_warning_ppm: number;
   gas_critical_ppm: number;
   temp_warning_c: number;
   temp_critical_c: number;
-  wifi_ssid?: string;
-  wifi_password?: string;
-  mqtt_broker?: string;
-  mqtt_port?: number;
-  update_interval_sec?: number;
+  update_interval_sec: number;
 }
 
 export default function DevicesPage() {
@@ -23,61 +20,83 @@ export default function DevicesPage() {
     gas_critical_ppm: 2500,
     temp_warning_c: 35,
     temp_critical_c: 40,
-    wifi_ssid: "Sekretariat_HMTI_WiFi",
-    wifi_password: "••••••••••••",
-    mqtt_broker: "192.168.1.100",
-    mqtt_port: 1883,
-    update_interval_sec: 2,
+    update_interval_sec: 10,
   });
   const [saving, setSaving] = useState(false);
   const [saved, setSaved] = useState(false);
   const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+  const [deliveryMessage, setDeliveryMessage] = useState("");
 
   useEffect(() => {
-    fetch(`${API_URL}/api/config/current`)
-      .then((r) => r.json())
+    apiFetch<Partial<Config>>("/api/config/current")
       .then((d) => setConfig((prev) => ({ ...prev, ...d })))
-      .catch(() => { })
+      .catch((err: Error) => setError(err.message))
       .finally(() => setLoading(false));
   }, []);
 
+  const validateConfig = (cfg: Config): string | null => {
+    if (cfg.gas_warning_ppm >= cfg.gas_critical_ppm) {
+      return "Batas kritis gas harus lebih tinggi dari batas waspada.";
+    }
+    if (cfg.temp_warning_c >= cfg.temp_critical_c) {
+      return "Batas kritis suhu harus lebih tinggi dari batas waspada.";
+    }
+    if (!Number.isFinite(cfg.update_interval_sec) || cfg.update_interval_sec < 1 || cfg.update_interval_sec > 3600) {
+      return "Interval pengiriman telemetri harus antara 1 hingga 3600 detik.";
+    }
+    return null;
+  };
+
   const handleSave = async () => {
+    const validationError = validateConfig(config);
+    if (validationError) {
+      setError(validationError);
+      return;
+    }
     setSaving(true);
     try {
-      await fetch(`${API_URL}/api/config`, {
+      const result = await apiFetch<{ delivery_status: string }>("/api/config", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(config),
       });
+      setDeliveryMessage(result.delivery_status === "published"
+        ? "Konfigurasi tersimpan dan diterbitkan. Penerapan pada perangkat belum dikonfirmasi."
+        : "Konfigurasi tersimpan; menunggu broker MQTT untuk pengiriman.");
+      setError("");
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Konfigurasi gagal dikirim.");
     } finally {
       setSaving(false);
     }
   };
 
   const handleReset = async () => {
+    if (!window.confirm("Kembalikan seluruh ambang batas dan interval ke nilai default?")) return;
     const defaultConfig = {
       gas_warning_ppm: 1500,
       gas_critical_ppm: 2500,
       temp_warning_c: 35,
       temp_critical_c: 40,
-      wifi_ssid: "Sekretariat_HMTI_WiFi",
-      wifi_password: "",
-      mqtt_broker: "192.168.1.6",
-      mqtt_port: 1883,
-      update_interval_sec: 2,
+      update_interval_sec: 10,
     };
     setConfig(defaultConfig);
     setSaving(true);
     try {
-      await fetch(`${API_URL}/api/config`, {
+      const result = await apiFetch<{ delivery_status: string }>("/api/config", {
         method: "POST",
-        headers: { "Content-Type": "application/json" },
         body: JSON.stringify(defaultConfig),
       });
+      setDeliveryMessage(result.delivery_status === "published"
+        ? "Default tersimpan dan diterbitkan. Penerapan pada perangkat belum dikonfirmasi."
+        : "Default tersimpan; menunggu broker MQTT untuk pengiriman.");
+      setError("");
       setSaved(true);
       setTimeout(() => setSaved(false), 3000);
+    } catch (err) {
+      setError(err instanceof Error ? err.message : "Konfigurasi default gagal dikirim.");
     } finally {
       setSaving(false);
     }
@@ -86,19 +105,17 @@ export default function DevicesPage() {
   const fields = [
     {
       key: "gas_warning_ppm" as keyof Config,
-      label: "Batas Waspada Gas Metana",
+      label: "Batas Waspada Gas MQ-2 (estimasi LPG)",
       unit: "PPM",
       min: 100, max: 9999, step: 50,
       color: "#D97706",
-      desc: "Konsentrasi PPM metana yang memicu status Waspada",
     },
     {
       key: "gas_critical_ppm" as keyof Config,
-      label: "Batas Kritis / Bahaya Metana",
+      label: "Batas Kritis Gas MQ-2 (estimasi LPG)",
       unit: "PPM",
       min: 500, max: 9999, step: 50,
       color: "#DC2626",
-      desc: "Konsentrasi PPM metana yang memicu status Bahaya Kritis & Rencana Tindakan AI",
     },
     {
       key: "temp_warning_c" as keyof Config,
@@ -106,7 +123,6 @@ export default function DevicesPage() {
       unit: "°C",
       min: 20, max: 80, step: 0.5,
       color: "#D97706",
-      desc: "Tingkat suhu udara yang memicu status Waspada",
     },
     {
       key: "temp_critical_c" as keyof Config,
@@ -114,127 +130,60 @@ export default function DevicesPage() {
       unit: "°C",
       min: 25, max: 80, step: 0.5,
       color: "#DC2626",
-      desc: "Tingkat suhu udara yang memicu status Bahaya Kritis",
     },
   ];
 
   return (
     <div className="space-y-5">
-      {/* Header - Clean Unboxed Layout */}
-      <div className="flex flex-wrap items-center justify-between gap-4 pb-2 border-b border-slate-200">
-        <div>
-          <h1 className="text-xl font-semibold text-slate-800 tracking-tight">Pengaturan Perangkat &amp; Ambang Batas</h1>
-          <p className="text-xs text-slate-500 mt-0.5">Pembaruan parameter batas sensor dan koneksi WiFi/MQTT ke ESP32-S3</p>
-        </div>
-      </div>
-
-      {/* Device Status */}
       <div className="flex flex-wrap items-center justify-between gap-3 border-b border-slate-200 pb-3">
         <div className="flex items-center gap-3">
-          <div className="w-8 h-8 rounded-md bg-slate-100 flex items-center justify-center text-slate-700 border border-slate-200">
-            <Cpu size={16} />
-          </div>
+          <Image
+            src="/esp32-dev-board.jpg"
+            alt="Foto board ESP32"
+            width={48}
+            height={48}
+            className="h-12 w-12 shrink-0 object-cover object-top"
+          />
           <div>
-            <div className="font-mono text-sm font-semibold text-slate-800">esp32-zone1</div>
-            <div className="text-xs text-slate-500">Node ESP32-S3 · Sekretariat HMTI</div>
+            <div className="text-sm font-semibold text-slate-800">esp32-zone1</div>
           </div>
-        </div>
-        <div className="text-xs font-mono text-slate-600">
-          <span className="inline-block w-1.5 h-1.5 bg-emerald-500 rounded-full align-middle mr-2" />
-          MQTT Connected (192.168.1.100)
         </div>
       </div>
 
-      {/* WiFi & Network Settings Card */}
-      <div className="space-y-4">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-          <div className="flex items-center gap-2">
-            <Wifi size={16} className="text-slate-600" />
-            <h2 className="text-sm font-semibold text-slate-800">Pengaturan Jaringan WiFi &amp; Broker MQTT ESP32</h2>
-          </div>
-          <span className="text-[11px] font-mono text-slate-600">
-            Interface: Station Mode (STA)
-          </span>
-        </div>
-
+      <MotionSection delay={0.04} className="panel p-5 space-y-4">
         <div className="grid grid-cols-1 md:grid-cols-2 gap-4 text-xs">
-          <div>
-            <label className="font-medium text-slate-700 block mb-1 flex items-center gap-1.5">
-              <Wifi size={13} className="text-slate-400" /> SSID WiFi (Nama Access Point)
-            </label>
-            <input
-              type="text"
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-sky-100 outline-none font-mono text-xs"
-              value={config.wifi_ssid || ""}
-              onChange={(e) => setConfig({ ...config, wifi_ssid: e.target.value })}
-              placeholder="Contoh: HSE_Industrial_Zone1"
-            />
-            <p className="text-[11px] text-slate-400 mt-1">Nama jaringan WiFi lokal tempat node ESP32-S3 terhubung.</p>
-          </div>
-
-          <div>
-            <label className="font-medium text-slate-700 block mb-1 flex items-center gap-1.5">
-              <Key size={13} className="text-slate-400" /> Kata Sandi WiFi (Password)
-            </label>
-            <input
-              type="password"
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-sky-100 outline-none font-mono text-xs"
-              value={config.wifi_password || ""}
-              onChange={(e) => setConfig({ ...config, wifi_password: e.target.value })}
-              placeholder="Masukkan password WiFi baru..."
-            />
-            <p className="text-[11px] text-slate-400 mt-1">Sandi enkripsi WPA2/WPA3 jaringan.</p>
-          </div>
-
-          <div>
-            <label className="font-medium text-slate-700 block mb-1 flex items-center gap-1.5">
-              <Server size={13} className="text-slate-400" /> Alamat Broker MQTT (Host / IP)
-            </label>
-            <input
-              type="text"
-              className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-sky-100 outline-none font-mono text-xs"
-              value={config.mqtt_broker || ""}
-              onChange={(e) => setConfig({ ...config, mqtt_broker: e.target.value })}
-              placeholder="Contoh: 192.168.1.100 atau localhost"
-            />
-            <p className="text-[11px] text-slate-400 mt-1">IP lokal server Eclipse Mosquitto tempat publisher mengirimkan telemetri.</p>
-          </div>
-
           <div>
             <label className="font-medium text-slate-700 block mb-1 flex items-center gap-1.5">
               <Clock size={13} className="text-slate-400" /> Interval Pengiriman Telemetri (Detik)
             </label>
             <input
               type="number"
-              min={1} max={60}
+              min={1} max={3600}
               className="w-full px-3 py-2 bg-slate-50 border border-slate-200 rounded-lg focus:ring-2 focus:ring-sky-100 outline-none font-mono text-xs"
-              value={config.update_interval_sec || 2}
-              onChange={(e) => setConfig({ ...config, update_interval_sec: parseInt(e.target.value) || 2 })}
+              value={config.update_interval_sec}
+              onChange={(e) => {
+                const val = e.target.value === "" ? 1 : Number(e.target.value);
+                setConfig({ ...config, update_interval_sec: val });
+              }}
             />
-            <p className="text-[11px] text-slate-400 mt-1">Frekuensi pengolahan &amp; publikasi data sensor ke MQTT broker.</p>
+          </div>
+          <div className="self-end space-y-2 border-l-2 border-amber-400 pl-3 py-1 text-amber-900">
+            <p>Wi-Fi dan alamat broker disiapkan pada firmware lokal. Hanya ambang sensor dan interval yang dapat dikirim melalui MQTT.</p>
+            <p>MQ-2 memakai estimasi LPG; nilai dan ambang ini bukan pengukuran metana terkalibrasi atau alat keselamatan tersertifikasi.</p>
           </div>
         </div>
-      </div>
+      </MotionSection>
 
-      {/* Sensor Threshold Config Form */}
-      <div className="space-y-5">
-        <div className="flex items-center justify-between border-b border-slate-200 pb-3">
-          <div className="flex items-center gap-2">
-            <Sliders size={15} className="text-slate-600" />
-            <h2 className="text-sm font-semibold text-slate-800">Parameter Ambang Batas Sensor Dinamis</h2>
-          </div>
-          <span className="text-[11px] font-mono text-slate-600">
-            Topik MQTT: rondadigital/zone1/config
-          </span>
-        </div>
+      {error && <div role="alert" className="rounded-lg border border-rose-200 bg-rose-50 px-3 py-2 text-sm text-rose-700">{error}</div>}
 
+      <MotionSection delay={0.1} className="panel p-5 space-y-5">
         {loading ? (
           <div className="flex items-center justify-center h-32">
             <Loader2 className="animate-spin text-sky-600" size={20} />
           </div>
         ) : (
           <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
-            {fields.map(({ key, label, unit, min, max, step, color, desc }) => (
+            {fields.map(({ key, label, unit, min, max, step, color }) => (
               <div key={key} className="py-3 border-b border-slate-200 space-y-2">
                 <div className="flex justify-between items-center gap-3">
                   <span className="text-[11px] font-medium uppercase tracking-[0.08em] text-slate-600">{label}</span>
@@ -242,7 +191,6 @@ export default function DevicesPage() {
                     {config[key] as number} {unit}
                   </span>
                 </div>
-                <p className="text-xs text-slate-500">{desc}</p>
                 <div className="flex items-center gap-3 pt-1">
                   <input
                     type="range"
@@ -265,16 +213,16 @@ export default function DevicesPage() {
                 <Save size={15} />}
             {saved ? "Konfigurasi Terkirim!" : "Kirim Konfigurasi via MQTT (OTA)"}
           </button>
-          <button className="flex items-center gap-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold py-2 px-3.5 rounded-lg transition-colors text-xs" onClick={handleReset}>
+          <button className="flex items-center gap-2 bg-white border border-slate-300 hover:bg-slate-50 text-slate-700 font-semibold py-2 px-3.5 rounded-lg transition-colors text-xs disabled:opacity-60" onClick={handleReset} disabled={saving}>
             <RotateCcw size={14} /> Kembalikan Default
           </button>
-          {saved && (
-            <span className="text-xs font-bold font-mono text-emerald-600 animate-fade-in">
-              ✓ Payload konfigurasi WiFi &amp; ambang batas dikirim ke broker MQTT
+          {saved && deliveryMessage && (
+            <span className="text-xs font-semibold text-emerald-700 animate-fade-in">
+              {deliveryMessage}
             </span>
           )}
         </div>
-      </div>
+      </MotionSection>
     </div>
   );
 }

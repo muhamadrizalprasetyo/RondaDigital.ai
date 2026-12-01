@@ -9,7 +9,7 @@ from dotenv import load_dotenv
 
 load_dotenv()
 
-MONGO_URI = os.getenv("MONGO_URI", "mongodb://localhost:27017")
+MONGO_URI = os.getenv("MONGO_URI", "mongodb://127.0.0.1:27017")
 MONGO_DB  = os.getenv("MONGO_DB", "rondadigital")
 
 # Singleton client
@@ -68,6 +68,26 @@ async def init_collections():
         )
         print("[MongoDB] Created collection: users")
 
+    for collection in ("zones", "maintenance_records", "activity_logs", "system_config"):
+        if collection not in existing:
+            await db.create_collection(collection)
+
+    await db["zones"].create_index(
+        [("name_key", ASCENDING)], unique=True, name="zone_name_unique"
+    )
+    await db["maintenance_records"].create_index(
+        [("scheduled_at", ASCENDING)], name="maintenance_schedule_idx"
+    )
+    await db["maintenance_records"].create_index(
+        [("device_id", ASCENDING)], name="maintenance_device_idx"
+    )
+    await db["activity_logs"].create_index(
+        [("timestamp", DESCENDING)], name="activity_timestamp_desc"
+    )
+    await db["activity_logs"].create_index(
+        [("entity_type", ASCENDING), ("entity_id", ASCENDING)],
+        name="activity_entity_idx",
+    )
     print("[MongoDB] Collections initialised OK")
 
 

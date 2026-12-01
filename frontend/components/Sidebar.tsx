@@ -3,6 +3,7 @@
 import Link from "next/link";
 import Image from "next/image";
 import { usePathname } from "next/navigation";
+import { motion } from "framer-motion";
 import {
   LayoutDashboard,
   BarChart3,
@@ -10,16 +11,23 @@ import {
   Sliders,
   Bot,
   Settings,
-  Cpu,
+  FileText,
+  MapPinned,
+  Wrench,
+  History,
 } from "lucide-react";
 
 const navItems = [
-  { href: "/dashboard", label: "Dasbor Pemantauan", icon: LayoutDashboard },
+  { href: "/dashboard", label: "Dasbor", icon: LayoutDashboard },
   { href: "/analytics", label: "Analitik & Tren", icon: BarChart3 },
   { href: "/alerts", label: "Log Insiden", icon: ShieldAlert },
   { href: "/devices", label: "Kontrol Perangkat", icon: Sliders },
-  { href: "/ai-assistant", label: "Asisten AI", icon: Bot },
-  { href: "/settings", label: "Pengaturan Sistem", icon: Settings },
+  { href: "/reports", label: "Laporan", icon: FileText },
+  { href: "/zones", label: "Zona", icon: MapPinned },
+  { href: "/maintenance", label: "Pemeliharaan", icon: Wrench },
+  { href: "/activity", label: "Aktivitas", icon: History },
+  { href: "/ai-assistant", label: "Asisten", icon: Bot },
+  { href: "/settings", label: "Pengaturan", icon: Settings },
 ];
 
 export default function Sidebar() {
@@ -42,26 +50,27 @@ export default function Sidebar() {
       </div>
 
       <nav className="sidebar-nav" aria-label="Main navigation">
-        <div className="sidebar-label">Navigasi</div>
         {navItems.map(({ href, label, icon: Icon }) => {
           const active = pathname === href || (href !== "/" && pathname.startsWith(href));
           return (
             <Link
               key={href}
               href={href}
-              className={`nav-item ${active ? "active" : ""}`}
+              className={`nav-item relative ${active ? "active" : ""}`}
             >
-              <Icon size={16} className="nav-icon" />
+              {active && (
+                <motion.span
+                  layoutId="sidebar-active-indicator"
+                  className="sidebar-active-bar"
+                  transition={{ type: "spring", stiffness: 380, damping: 32 }}
+                />
+              )}
+              <Icon size={16} className="nav-icon shrink-0" />
               <span>{label}</span>
             </Link>
           );
         })}
       </nav>
-
-      <div className="sidebar-footer">
-        <Cpu size={14} className="footer-icon" />
-        <span>ESP32-S3 · Mosquitto</span>
-      </div>
     </aside>
   );
 }

@@ -12,8 +12,8 @@ import google.generativeai as genai
 
 load_dotenv()
 
-# Default to gemini-3.6-flash for fast, accurate responses
-MODEL_NAME = "gemini-3.6-flash"
+# Keep in sync with the model used by this project's Google Generative AI client.
+MODEL_NAME = "gemini-2.0-flash"
 
 
 def _get_model(system_instruction: str) -> genai.GenerativeModel:
@@ -38,20 +38,24 @@ def _get_model(system_instruction: str) -> genai.GenerativeModel:
 # Automated Incident Action Plan
 # Called when a CRITICAL alert is received from MQTT
 # ──────────────────────────────────────────────────────────────
-async def generate_incident_plan(telemetry_array: list[dict]) -> str:
+async def generate_incident_plan(
+    telemetry_array: list[dict],
+    current_event: dict | None = None,
+) -> str:
     """
     Generate an emergency action plan in Indonesian for a CRITICAL event.
     
     Args:
-        telemetry_array: Last ~10 minutes of telemetry dicts with
-                         keys: temperature, humidity, gas_ppm, status, timestamp
+        telemetry_array: Recent sensor readings.
+        current_event: The alert payload that triggered incident handling.
     
     Returns:
         Markdown-formatted action plan string.
     """
     system_instruction = (
-        "Kamu adalah Pakar Keselamatan IIoT. Analisa data sensor kritis dari sistem "
-        "RondaDigital.ai dan berikan respons yang profesional, terstruktur, dan actionable."
+        "Kamu adalah asisten keselamatan IIoT. Berikan saran konservatif berdasarkan "
+        "data yang tersedia; jangan mengarang pembacaan, mengidentifikasi jenis gas, "
+        "atau menyatakan area aman hanya dari data sensor."
     )
 
     # Format telemetry array as readable table
@@ -61,22 +65,46 @@ async def generate_incident_plan(telemetry_array: list[dict]) -> str:
             f"- Waktu: {t.get('timestamp', 'N/A')} | "
             f"Suhu: {t.get('temperature', '?')}°C | "
             f"Kelembapan: {t.get('humidity', '?')}% | "
-            f"Gas: {t.get('gas_ppm', '?')} PPM | "
+            f"Estimasi LPG MQ-2: {t.get('gas_ppm', '?')} PPM | "
             f"Status: {t.get('status', '?')}"
         )
     data_str = "\n".join(rows) if rows else "Data tidak tersedia."
 
-    peak_gas = max((t.get("gas_ppm", 0) for t in telemetry_array), default=0)
+    current_event = current_event or {}
+    gas_readings = [
+        reading.get("gas_ppm")
+        for reading in telemetry_array
+        if isinstance(reading.get("gas_ppm"), (int, float))
+    ]
+    current_gas = current_event.get("gas_ppm")
+    if isinstance(current_gas, (int, float)):
+        gas_readings.append(current_gas)
+    peak_gas = max(gas_readings, default=0)
+    current_reading = (
+        f"Status={current_event.get('status', 'UNKNOWN')}; "
+        f"pemicu={current_event.get('trigger_reason', 'tidak diketahui')}; "
+        f"suhu={current_event.get('temperature', 'tidak tersedia')}°C; "
+        f"kelembapan={current_event.get('humidity', 'tidak tersedia')}%; "
+        f"estimasi LPG MQ-2={current_event.get('gas_ppm', 'tidak tersedia')} PPM"
+    )
 
     prompt = f"""
 Data sensor dari perangkat RondaDigital.ai (10 menit terakhir):
 
 {data_str}
 
-**Situasi:** Konsentrasi gas metana telah melampaui {peak_gas} PPM (Ambang KRITIS: 2500 PPM).
+**Event terbaru:** {current_reading}
+**Estimasi gas MQ-2 tertinggi pada data yang tersedia:** {peak_gas} PPM (berbasis kurva LPG).
+
+MQ-2 merespons beberapa jenis gas dan angka PPM ini bukan konsentrasi metana terkalibrasi
+atau identifikasi jenis gas. Status CRITICAL dapat dipicu oleh gas atau suhu. Jangan
+menyatakan bahwa metana melampaui ambang, jangan menyebut area aman berdasarkan angka
+ini, dan jangan mengarang sebab. Operator harus mengikuti prosedur K3 setempat serta
+memverifikasi indikasi gas dengan detektor yang sesuai dan terkalibrasi.
 
 **Tugas:**
-Berikan rencana tindakan darurat yang ringkas dan berpoin untuk operator lapangan. 
+Berikan rencana tindakan ringkas dan berpoin untuk operator lapangan berdasarkan event
+terbaru dan nilai suhu/gas yang benar-benar tersedia.
 Sertakan:
 1. **Penilaian Risiko** — tingkat bahaya saat ini
 2. **Langkah Isolasi Segera** — tindakan yang harus dilakukan dalam 5 menit pertama
@@ -124,8 +152,11 @@ async def generate_predictive_insight(daily_stats: dict) -> str:
 Statistik harian sensor RondaDigital.ai:
 - Tanggal: {daily_stats.get('date', 'N/A')}
 - Suhu: Min={daily_stats.get('temp_min', '?')}°C | Avg={daily_stats.get('temp_avg', '?')}°C | Max={daily_stats.get('temp_max', '?')}°C
-- Gas Metana: Min={daily_stats.get('gas_min', '?')} PPM | Avg={daily_stats.get('gas_avg', '?')} PPM | Max={daily_stats.get('gas_max', '?')} PPM
+- Estimasi LPG MQ-2: Min={daily_stats.get('gas_min', '?')} PPM | Avg={daily_stats.get('gas_avg', '?')} PPM | Max={daily_stats.get('gas_max', '?')} PPM
 - Kelembapan Rata-rata: {daily_stats.get('humidity_avg', '?')}%
+
+Nilai MQ-2 adalah estimasi berbasis kurva LPG, bukan metana terkalibrasi atau identifikasi
+jenis gas. Jangan menyatakan area aman hanya berdasarkan nilai ini.
 
 Identifikasi tren yang perlu diperhatikan dan berikan wawasan pemeliharaan prediktif 
 dalam tepat 3 kalimat dalam Bahasa Indonesia.
@@ -166,15 +197,22 @@ async def chat_with_context(
     """
     system_instruction = (
         "Kamu adalah Asisten AI untuk sistem monitoring IIoT RondaDigital.ai. "
-        "Kamu memiliki akses ke data sensor real-time dan historis. "
-        "Jawab pertanyaan operator dengan jelas, akurat, dan dalam Bahasa Indonesia. "
-        "Jika ada anomali dalam data, sebutkan secara proaktif."
+        "Jawab dalam Bahasa Indonesia berdasarkan data yang tersedia. Sensor gas MQ-2 "
+        "memberikan estimasi berbasis kurva LPG, bukan pengukuran metana terkalibrasi "
+        "atau identifikasi jenis gas. Jangan menyatakan area aman hanya berdasarkan "
+        "pembacaan ini; jelaskan keterbatasan dan sarankan verifikasi sesuai prosedur K3."
     )
 
     # Build context summary from last 24h data
     if telemetry_context:
-        temps  = [t.get("temperature", 0) for t in telemetry_context if t.get("temperature")]
-        gases  = [t.get("gas_ppm", 0)     for t in telemetry_context if t.get("gas_ppm")]
+        temps = [
+            t["temperature"] for t in telemetry_context
+            if isinstance(t.get("temperature"), (int, float))
+        ]
+        gases = [
+            t["gas_ppm"] for t in telemetry_context
+            if isinstance(t.get("gas_ppm"), (int, float))
+        ]
         latest = telemetry_context[-1] if telemetry_context else {}
 
         context_str = f"""
@@ -182,12 +220,12 @@ async def chat_with_context(
 Pembacaan terakhir:
   - Suhu: {latest.get('temperature', 'N/A')}°C
   - Kelembapan: {latest.get('humidity', 'N/A')}%
-  - Gas PPM: {latest.get('gas_ppm', 'N/A')} PPM
+  - Estimasi LPG MQ-2: {latest.get('gas_ppm', 'N/A')} PPM
   - Status: {latest.get('status', 'N/A')}
 
 Ringkasan 24 jam:
   - Suhu: Min={min(temps) if temps else 'N/A'}°C | Max={max(temps) if temps else 'N/A'}°C | Avg={sum(temps)/len(temps):.1f}°C
-  - Gas: Min={min(gases) if gases else 'N/A'} PPM | Max={max(gases) if gases else 'N/A'} PPM | Avg={sum(gases)/len(gases):.0f} PPM
+  - Estimasi LPG MQ-2: Min={min(gases) if gases else 'N/A'} PPM | Max={max(gases) if gases else 'N/A'} PPM | Avg={sum(gases)/len(gases):.0f} PPM
 ===============================================
 """
     else:

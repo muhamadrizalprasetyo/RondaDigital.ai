@@ -1,7 +1,7 @@
 // ============================================================
 //  RondaDigital.ai — Arduino IDE Sketch
 //  Board  : ESP32 Wemos D1 R32
-//  Sensors: MQ-2 (IO36) · DHT11 (IO14) · Buzzer (IO27)
+//  Sensors: MQ-2 (IO39) · DHT11 (IO14) · Buzzer (IO27)
 //  Target : MQTT Broker (backend RondaDigital)
 // ============================================================
 //
@@ -14,7 +14,7 @@
 //  Board setup di Arduino IDE:
 //    File > Preferences > Additional Board URLs:
 //      https://dl.espressif.com/dl/package_esp32_index.json
-//    Tools > Board > ESP32 Arduino > WEMOS D1 MINI ESP32
+//    Tools > Board > ESP32 Arduino > ESP32 Dev Module (Wemos D1 R32)
 //    Tools > Upload Speed: 921600
 //    Tools > Monitor Speed: 115200
 // ============================================================
@@ -25,21 +25,22 @@
 #include <ArduinoJson.h>
 #include <LittleFS.h>
 #include <math.h>
+#include "secrets.h"
 
 // ─────────────────────────────────────────────────────────────
 //  KONFIGURASI — EDIT BAGIAN INI SESUAI KEBUTUHANMU
 // ─────────────────────────────────────────────────────────────
 
 // WiFi
-const char* WIFI_SSID     = "Pak Muono WiFi";
-const char* WIFI_PASSWORD = "rizalprasetyo";
+const char* WIFI_SSID = RD_WIFI_SSID;
+const char* WIFI_PASSWORD = RD_WIFI_PASSWORD;
 
 // MQTT Broker (IP komputer yang jalankan backend RondaDigital)
-const char* MQTT_BROKER   = "192.168.1.6";  // IP komputer yang jalankan Mosquitto
-const int   MQTT_PORT     = 1883;
+const char* MQTT_BROKER = RD_MQTT_BROKER;
+const int MQTT_PORT = RD_MQTT_PORT;
 const char* MQTT_CLIENT   = "ronda-wemos-zone1";
-const char* MQTT_USER     = "";               // Kosongkan jika tidak pakai auth
-const char* MQTT_PASS     = "";
+const char* MQTT_USER = RD_MQTT_USERNAME;
+const char* MQTT_PASS = RD_MQTT_PASSWORD;
 
 // Device identity
 const char* DEVICE_ID       = "esp32-zone1";
@@ -50,7 +51,9 @@ const char* DEVICE_LOCATION = "Sekretariat HMTI";
 // ─────────────────────────────────────────────────────────────
 #define PIN_DHT11      14   // IO14 → DHT11 DATA
 #define PIN_MQ2_AO     39   // IO39 (VN, ADC1_CH3, input-only) → MQ-2 A0
-#define PIN_BUZZER     27   // IO27 → Buzzer (+)
+#define PIN_LED_GREEN  25   // IO25 → LED hijau (NORMAL)
+#define PIN_LED_RED    26   // IO26 → LED merah (CRITICAL)
+#define PIN_BUZZER     27   // IO27 → Buzzer aktif (CRITICAL)
 #define PIN_LED_WIFI    2   // IO2  → Built-in LED (indikator WiFi/MQTT)
                             //  • Berkedip cepat  = sedang connecting
                             //  • Nyala terus     = WiFi + MQTT terhubung
@@ -69,7 +72,7 @@ float tempCriticalC   = 40.0f; // Suhu bahaya (default)
 // ─────────────────────────────────────────────────────────────
 #define DHT_INTERVAL       2000   // Baca DHT tiap 2 detik
 #define MQ2_INTERVAL       1000   // Baca MQ-2 tiap 1 detik
-#define PUBLISH_INTERVAL  10000   // Kirim data tiap 10 detik (heartbeat)
+#define PUBLISH_INTERVAL  10000   // Default heartbeat; dapat diubah lewat MQTT
 #define DELTA_TEMP         0.5f   // Kirim jika suhu berubah >= 0.5°C
 #define DELTA_HUMIDITY     2.0f   // Kirim jika kelembapan berubah >= 2%
 #define DELTA_GAS          50     // Kirim jika gas berubah >= 50 PPM
@@ -109,6 +112,7 @@ float  curHumidity = 0.0f;
 int    curGasPpm   = 0;
 String curStatus   = "NORMAL";
 bool   sensorReady = false;   // false selama warmup MQ-2 (~30 detik pertama)
+bool   dhtReady = false;
 
 float  lastTemp     = -999.0f;
 float  lastHumidity = -999.0f;
@@ -118,10 +122,11 @@ String lastStatus   = "";
 unsigned long tLastDht     = 0;
 unsigned long tLastMq2     = 0;
 unsigned long tLastPublish = 0;
+unsigned long publishIntervalMs = PUBLISH_INTERVAL;
 
-bool buzzerActive  = false;
+bool buzzerActive = false;
 unsigned long tBuzzerOn = 0;
-#define BUZZER_DURATION 3000  // Buzzer bunyi 3 detik tiap alert
+#define BUZZER_DURATION 3000UL
 
 // LED state (non-blocking blink)
 unsigned long tLastLedToggle = 0;
@@ -140,8 +145,10 @@ int  mq2ToPpm(int rawAdc);
 String computeStatus();
 void publishTelemetry(const char* reason);
 void publishAlert();
+void bufferMessage(const String& payload, bool alert);
 void triggerBuzzer();
 void handleBuzzer();
+void updateAlarmLeds();
 void updateLedStatus();
 void flushBuffer();
 
@@ -150,47 +157,93 @@ void flushBuffer();
 //  File: /buffer.json berisi baris-baris JSON (1 per telemetri)
 // ─────────────────────────────────────────────────────────────
 #define BUFFER_PATH "/buffer.json"
+#define ALERT_BUFFER_PATH "/alerts.json"
 #define MAX_BUFFER_BYTES 8192  // Maks ~8KB agar tidak habiskan flash
+#define BUFFER_FLUSH_INTERVAL 30000UL
+unsigned long tLastBufferFlush = 0;
 
-void bufferTelemetry(const String& payload) {
-  File f = LittleFS.open(BUFFER_PATH, FILE_APPEND);
+void bufferMessage(const String& payload, bool alert) {
+  const char* path = alert ? ALERT_BUFFER_PATH : BUFFER_PATH;
+  File f = LittleFS.open(path, FILE_APPEND);
   if (!f) {
     Serial.println("[FS] Gagal buka buffer untuk tulis");
     return;
   }
   // Cegah buffer membengkak
-  if (f.size() + payload.length() > MAX_BUFFER_BYTES) {
+  if (f.size() + payload.length() + 1 > MAX_BUFFER_BYTES) {
     Serial.println("[FS] Buffer penuh, skip penyimpanan offline");
     f.close();
     return;
   }
-  f.println(payload);  // 1 baris JSON per entry
+  f.println(payload);
   f.close();
   Serial.println("[FS] Telemetri disimpan ke buffer offline");
 }
 
-void flushBuffer() {
-  if (!LittleFS.exists(BUFFER_PATH)) {
-    Serial.println("[FS] Tidak ada data offline untuk dikirim");
-    return;
+void recoverBufferFile(const char* path) {
+  String temporary = String(path) + ".tmp";
+  String backup = String(path) + ".old";
+  if (!LittleFS.exists(path) && LittleFS.exists(backup)) {
+    LittleFS.rename(backup.c_str(), path);
+  } else if (LittleFS.exists(path) && LittleFS.exists(backup)) {
+    LittleFS.remove(backup.c_str());
   }
-  File f = LittleFS.open(BUFFER_PATH, FILE_READ);
-  if (!f) return;
+  if (LittleFS.exists(path) && LittleFS.exists(temporary)) {
+    LittleFS.remove(temporary.c_str());
+  }
+}
 
+void flushBufferFile(const char* path, const char* topic) {
+  recoverBufferFile(path);
+  if (!LittleFS.exists(path)) return;
+  File source = LittleFS.open(path, FILE_READ);
+  if (!source) return;
+
+  String unsent;
   int sent = 0;
-  while (f.available()) {
-    String line = f.readStringUntil('\n');
+  bool allSent = true;
+  while (source.available()) {
+    String line = source.readStringUntil('\n');
+    String original = line;
     line.trim();
     if (line.length() == 0) continue;
-    if (mqtt.publish(TOPIC_TELEMETRY, line.c_str())) {
-      sent++;
+    if (!mqtt.connected() || !mqtt.publish(topic, line.c_str())) {
+      unsent += original + "\n";
+      while (source.available()) unsent += source.readStringUntil('\n') + "\n";
+      allSent = false;
+      break;
     }
-    mqtt.loop();  // Beri waktu PubSubClient memproses
+    sent++;
+    mqtt.loop();
     delay(50);
   }
-  f.close();
-  LittleFS.remove(BUFFER_PATH);  // Hapus setelah flush
-  Serial.printf("[FS] Flush selesai: %d pesan offline terkirim\n", sent);
+  source.close();
+
+  if (allSent) {
+    LittleFS.remove(path);
+  } else {
+    String temporary = String(path) + ".tmp";
+    String backup = String(path) + ".old";
+    File remainder = LittleFS.open(temporary.c_str(), FILE_WRITE);
+    if (!remainder) return;
+    remainder.print(unsent);
+    remainder.close();
+    if (!LittleFS.rename(path, backup.c_str())) {
+      LittleFS.remove(temporary.c_str());
+      return;
+    }
+    if (LittleFS.rename(temporary.c_str(), path)) {
+      LittleFS.remove(backup.c_str());
+    } else {
+      LittleFS.rename(backup.c_str(), path);
+    }
+  }
+  Serial.printf("[FS] Flush %s: %d pesan terkirim\n", allSent ? "selesai" : "tertunda", sent);
+}
+
+void flushBuffer() {
+  flushBufferFile(ALERT_BUFFER_PATH, TOPIC_ALERTS);
+  flushBufferFile(BUFFER_PATH, TOPIC_TELEMETRY);
 }
 
 // ─────────────────────────────────────────────────────────────
@@ -205,13 +258,12 @@ void setup() {
   pinMode(PIN_LED_WIFI, OUTPUT);
   digitalWrite(PIN_LED_WIFI, LOW);
 
-  // Buzzer
-  pinMode(PIN_BUZZER, OUTPUT);
-  digitalWrite(PIN_BUZZER, LOW);
+  pinMode(PIN_LED_GREEN, OUTPUT);
+  pinMode(PIN_LED_RED, OUTPUT);
+  digitalWrite(PIN_LED_GREEN, LOW);
+  digitalWrite(PIN_LED_RED, LOW);
 
-  // Buzzer test singkat saat boot
-  digitalWrite(PIN_BUZZER, HIGH);
-  delay(150);
+  pinMode(PIN_BUZZER, OUTPUT);
   digitalWrite(PIN_BUZZER, LOW);
 
   // ── LittleFS offline buffer init ────────────────────────
@@ -219,6 +271,8 @@ void setup() {
     Serial.println("[FS] LittleFS mount failed! Formatting...");
   } else {
     Serial.println("[FS] LittleFS mounted OK");
+    recoverBufferFile(ALERT_BUFFER_PATH);
+    recoverBufferFile(BUFFER_PATH);
   }
 
   // ── FIX: Set ADC attenuation agar bisa baca hingga 3.3V ──
@@ -278,8 +332,13 @@ void loop() {
   if (WiFi.status() == WL_CONNECTED) {
     if (!mqtt.connected()) {
       connectMqtt();
+      if (mqtt.connected()) flushBuffer();
     }
     mqtt.loop();
+    if (mqtt.connected() && now - tLastBufferFlush >= BUFFER_FLUSH_INTERVAL) {
+      tLastBufferFlush = now;
+      flushBuffer();
+    }
   }
 
   // ── Baca sensor DHT11 ─────────────────────────────────────
@@ -300,7 +359,7 @@ void loop() {
   bool tDelta   = fabsf(curTemp     - lastTemp)     >= DELTA_TEMP;
   bool hDelta   = fabsf(curHumidity - lastHumidity) >= DELTA_HUMIDITY;
   bool gDelta   = abs(curGasPpm    - lastGasPpm)    >= DELTA_GAS;
-  bool heartbeat = (now - tLastPublish) >= PUBLISH_INTERVAL;
+  bool heartbeat = (now - tLastPublish) >= publishIntervalMs;
   bool changed  = (newStatus != curStatus);
 
   curStatus = newStatus;
@@ -313,11 +372,13 @@ void loop() {
   // ── Alert jika status naik ke WARNING/CRITICAL ───────────
   if (changed && (newStatus == "WARNING" || newStatus == "CRITICAL")) {
     publishAlert();
-    triggerBuzzer();
   }
 
-  // ── Matikan buzzer setelah durasi ─────────────────────────
+  if (changed && newStatus == "CRITICAL") {
+    triggerBuzzer();
+  }
   handleBuzzer();
+  updateAlarmLeds();
 
   // ── Update LED status WiFi/MQTT ───────────────────────────
   updateLedStatus();
@@ -399,10 +460,23 @@ void mqttCallback(char* topic, byte* payload, unsigned int len) {
       Serial.println("[Config] JSON parse error!");
       return;
     }
-    if (doc["gas_warning_ppm"].is<int>())   gasWarningPpm  = doc["gas_warning_ppm"];
-    if (doc["gas_critical_ppm"].is<int>())  gasCriticalPpm = doc["gas_critical_ppm"];
-    if (doc["temp_warning_c"].is<float>())  tempWarningC   = doc["temp_warning_c"];
-    if (doc["temp_critical_c"].is<float>()) tempCriticalC = doc["temp_critical_c"];
+    int nextGasWarning = doc["gas_warning_ppm"] | gasWarningPpm;
+    int nextGasCritical = doc["gas_critical_ppm"] | gasCriticalPpm;
+    float nextTempWarning = doc["temp_warning_c"] | tempWarningC;
+    float nextTempCritical = doc["temp_critical_c"] | tempCriticalC;
+    unsigned long nextInterval = doc["update_interval_sec"] | (publishIntervalMs / 1000);
+    if (nextGasWarning < 100 || nextGasCritical <= nextGasWarning ||
+        nextGasCritical > 9999 || nextTempWarning <= 0 ||
+        nextTempCritical <= nextTempWarning || nextTempCritical > 100 ||
+        nextInterval < 1 || nextInterval > 3600) {
+      Serial.println("[Config OTA] Konfigurasi ditolak: nilai di luar batas atau urutan threshold salah");
+      return;
+    }
+    gasWarningPpm = nextGasWarning;
+    gasCriticalPpm = nextGasCritical;
+    tempWarningC = nextTempWarning;
+    tempCriticalC = nextTempCritical;
+    publishIntervalMs = nextInterval * 1000UL;
 
     Serial.printf("[Config OTA] Ambang batas diperbarui! GasWarn: %d PPM | GasCrit: %d PPM | TempWarn: %.1f°C | TempCrit: %.1f°C\n",
                   gasWarningPpm, gasCriticalPpm, tempWarningC, tempCriticalC);
@@ -418,8 +492,10 @@ void readDHT11() {
   if (!isnan(t) && !isnan(h)) {
     curTemp     = t;
     curHumidity = h;
+    dhtReady    = true;
     Serial.printf("[DHT11] Suhu: %.1f°C  Kelembapan: %.0f%%\n", curTemp, curHumidity);
   } else {
+    dhtReady = false;
     Serial.println("[DHT11] Gagal baca, cek wiring IO14");
   }
 }
@@ -468,11 +544,10 @@ int mq2ToPpm(int rawAdc) {
 //  Hitung Status
 // ─────────────────────────────────────────────────────────────
 String computeStatus() {
-  // Jika sensor MQ-2 belum ready (warmup / wiring error), paksa NORMAL
-  // agar tidak ada false alarm
-  if (!sensorReady) {
-    Serial.println("[Status] MQ-2 belum siap, status dipaksa NORMAL selama warmup.");
-    return "NORMAL";
+  // Sensor yang belum siap tidak boleh dilaporkan sebagai kondisi aman.
+  if (!sensorReady || !dhtReady) {
+    Serial.println("[Status] Sensor belum siap; status UNKNOWN.");
+    return "UNKNOWN";
   }
   if (curGasPpm >= gasCriticalPpm || curTemp >= tempCriticalC) return "CRITICAL";
   if (curGasPpm >= gasWarningPpm  || curTemp >= tempWarningC)  return "WARNING";
@@ -495,10 +570,11 @@ void publishTelemetry(const char* reason) {
   String payload;
   serializeJson(doc, payload);
 
-  if (mqtt.publish(TOPIC_TELEMETRY, payload.c_str())) {
+  if (mqtt.connected() && mqtt.publish(TOPIC_TELEMETRY, payload.c_str())) {
     Serial.printf("[MQTT] Telemetri terkirim (%s): %s\n", reason, payload.c_str());
   } else {
-    Serial.println("[MQTT] Gagal kirim telemetri!");
+    bufferMessage(payload, false);
+    Serial.println("[MQTT] Telemetri disimpan untuk pengiriman ulang.");
   }
 
   lastTemp     = curTemp;
@@ -513,9 +589,22 @@ void publishTelemetry(const char* reason) {
 // ─────────────────────────────────────────────────────────────
 void publishAlert() {
   JsonDocument doc;
+  String triggerReason;
+  if (curGasPpm >= gasCriticalPpm) triggerReason += "gas_critical";
+  else if (curGasPpm >= gasWarningPpm) triggerReason += "gas_warning";
+  if (curTemp >= tempCriticalC) {
+    if (triggerReason.length() > 0) triggerReason += "+";
+    triggerReason += "temperature_critical";
+  } else if (curTemp >= tempWarningC) {
+    if (triggerReason.length() > 0) triggerReason += "+";
+    triggerReason += "temperature_warning";
+  }
+  if (triggerReason.length() == 0) triggerReason = "threshold";
+
   doc["device_id"]  = DEVICE_ID;
   doc["location"]   = DEVICE_LOCATION;
   doc["status"]     = curStatus;
+  doc["trigger_reason"] = triggerReason;
   doc["gas_ppm"]    = curGasPpm;
   doc["temperature"]= curTemp;
   doc["humidity"]   = curHumidity;
@@ -524,22 +613,30 @@ void publishAlert() {
   String payload;
   serializeJson(doc, payload);
 
-  mqtt.publish(TOPIC_ALERTS, payload.c_str());
-  Serial.printf("[MQTT] ALERT: %s\n", payload.c_str());
+  if (mqtt.connected() && mqtt.publish(TOPIC_ALERTS, payload.c_str())) {
+    Serial.printf("[MQTT] ALERT: %s\n", payload.c_str());
+  } else {
+    bufferMessage(payload, true);
+    Serial.println("[MQTT] Alert disimpan untuk pengiriman ulang.");
+  }
 }
 
-// ─────────────────────────────────────────────────────────────
-//  Buzzer
-// ─────────────────────────────────────────────────────────────
+void updateAlarmLeds() {
+  const bool normal = curStatus == "NORMAL";
+  const bool critical = curStatus == "CRITICAL";
+  digitalWrite(PIN_LED_GREEN, normal ? HIGH : LOW);
+  digitalWrite(PIN_LED_RED, critical ? HIGH : LOW);
+}
+
 void triggerBuzzer() {
   digitalWrite(PIN_BUZZER, HIGH);
   buzzerActive = true;
-  tBuzzerOn    = millis();
-  Serial.println("[Buzzer] AKTIF!");
+  tBuzzerOn = millis();
+  Serial.println("[Buzzer] Aktif selama 3 detik.");
 }
 
 void handleBuzzer() {
-  if (buzzerActive && (millis() - tBuzzerOn >= BUZZER_DURATION)) {
+  if (buzzerActive && millis() - tBuzzerOn >= BUZZER_DURATION) {
     digitalWrite(PIN_BUZZER, LOW);
     buzzerActive = false;
     Serial.println("[Buzzer] Mati.");
