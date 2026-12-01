@@ -53,3 +53,6 @@ desktop.ini
 # --- Mosquitto persistence ---
 mosquitto/data/
 mosquitto/log/
+# MQTT runtime files
+mosquitto_log/mosquitto.log
+mosquitto/mosquitto.db
